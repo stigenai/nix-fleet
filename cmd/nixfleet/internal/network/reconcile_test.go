@@ -23,6 +23,7 @@ type fakeROS struct {
 	short  string // path of a GET whose answer stops early
 	drop   string // path prefix of a write that closes the connection
 	ignore bool   // accept each write but do not change the state
+	lowMTU bool   // a PATCH changes the configured mtu, not the actual mtu
 	after  func() // runs when a write arrives
 	nextID int
 }
@@ -136,7 +137,7 @@ func (f *fakeROS) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		for k, v := range body {
 			target[k] = v
 		}
-		if mtu := body["mtu"]; mtu != "" {
+		if mtu := body["mtu"]; mtu != "" && !f.lowMTU {
 			iface := f.row("/interface", "name", target["name"])
 			iface["mtu"], iface["actual-mtu"] = mtu, mtu
 		}
@@ -319,9 +320,15 @@ func TestReconcilePlan(t *testing.T) {
 			want: []string{`PATCH /rest/interface/ethernet/*2 {"mtu":"9000"}`}},
 		{scenario: scenario{name: "equal mtu is not kept", cfg: func(c *Config) { c.Ports[0].MTU = 1500 }},
 			all: []string{"port ether1: not declared", "port sfp2: not declared", "port sfp3: not declared", "port sfp4: not declared"}},
-		{scenario: scenario{name: "configured mtu equal to declared is written", cfg: func(c *Config) { c.Ports[0].MTU = 9000 },
+		{scenario: scenario{name: "configured mtu equal to declared is a note", cfg: func(c *Config) { c.Ports[0].MTU = 9000 },
 			sw: func(f *fakeROS) { f.row("/interface/ethernet", "name", "sfp1")["mtu"] = "9000" }},
-			want: []string{`PATCH /rest/interface/ethernet/*2 {"mtu":"9000"}`}},
+			note: []string{"port sfp1: the configured mtu is 9000 but the actual mtu is 1500"}},
+		{scenario: scenario{name: "configured mtu equal to declared with a small l2mtu", cfg: func(c *Config) { c.Ports[0].MTU = 9000 },
+			sw: func(f *fakeROS) {
+				e := f.row("/interface/ethernet", "name", "sfp1")
+				e["mtu"], e["l2mtu"] = "9000", "1598"
+			}},
+			note: []string{"port sfp1: the configured mtu is 9000 but the actual mtu is 1500"}},
 		{scenario: scenario{name: "l2mtu just large enough", cfg: func(c *Config) { c.Ports[0].MTU = 9000 },
 			sw: func(f *fakeROS) { f.row("/interface/ethernet", "name", "sfp1")["l2mtu"] = "9004" }},
 			want: []string{`PATCH /rest/interface/ethernet/*2 {"mtu":"9000"}`}},
@@ -538,6 +545,23 @@ func TestReconcileGuard(t *testing.T) {
 	}
 }
 
+// The .id goes into a URL path. This test holds rosID to "*" and then ASCII letters and digits.
+func TestROSIDCharacters(t *testing.T) {
+	const allowed = "0123456789ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz"
+	check := func(id string, want bool) {
+		if got := rosID.MatchString(id); got != want {
+			t.Errorf("rosID matches %q: %v, want %v", id, got, want)
+		}
+	}
+	for r := range rune(256) {
+		ok := strings.ContainsRune(allowed, r)
+		check("*"+string(r), ok)       // first character after "*"
+		check("*2"+string(r), ok)      // later character
+		check(string(r)+"2", r == '*') // prefix
+		check(string(r)+"*2", false)   // nothing before "*"
+	}
+}
+
 func TestReconcileRejects(t *testing.T) {
 	if r, err := NewReconciler(Config{Vendor: "acme"}, "pw"); err == nil || r != nil {
 		t.Fatalf("unknown vendor: %v, %v", r, err)
@@ -555,6 +579,16 @@ func TestReconcileRejects(t *testing.T) {
 		{scenario{name: "empty .id of a vlan entry", cfg: func(c *Config) { port(c, PortSpec{Name: "sfp2", Tagged: []int{8}}) }, sw: set("/interface/bridge/vlan", "*V8", ".id", "")}, ".id"},
 		{scenario{name: "empty .id of a bridge port", cfg: func(c *Config) { port(c, PortSpec{Name: "sfp2", PVID: 8}) }, sw: set("/interface/bridge/port", "*P3", ".id", "")}, ".id"},
 		{scenario{name: "empty .id of a bond", cfg: func(c *Config) { c.Bonds[0].Members = []string{"sfp5", "sfp6", "sfp3"} }, sw: set("/interface/bonding", "*A", ".id", "")}, ".id"},
+		{scenario{name: "path in an .id", cfg: mtu, sw: set("/interface/ethernet", "*2", ".id", "*2/../*3")}, `the .id "*2/../*3" of the switch object is not valid`},
+		{scenario{name: "slash in an .id", cfg: mtu, sw: set("/interface/ethernet", "*2", ".id", "*2/3")}, `the .id "*2/3" of the switch object is not valid`},
+		{scenario{name: "dot in an .id", cfg: mtu, sw: set("/interface/ethernet", "*2", ".id", "*2.3")}, `the .id "*2.3" of the switch object is not valid`},
+		{scenario{name: "query in an .id", cfg: mtu, sw: set("/interface/ethernet", "*2", ".id", "*2?x")}, `the .id "*2?x" of the switch object is not valid`},
+		{scenario{name: "fragment in an .id", cfg: mtu, sw: set("/interface/ethernet", "*2", ".id", "*2#x")}, `the .id "*2#x" of the switch object is not valid`},
+		{scenario{name: "percent in an .id", cfg: mtu, sw: set("/interface/ethernet", "*2", ".id", "*2%2F")}, `the .id "*2%2F" of the switch object is not valid`},
+		{scenario{name: "newline in an .id", cfg: mtu, sw: set("/interface/ethernet", "*2", ".id", "*2\n")}, `the .id "*2\n" of the switch object is not valid`},
+		{scenario{name: "dots as an .id", cfg: mtu, sw: set("/interface/ethernet", "*2", ".id", "..")}, `the .id ".." of the switch object is not valid`},
+		{scenario{name: "prefix before an .id", cfg: mtu, sw: set("/interface/ethernet", "*2", ".id", "../*3")}, `the .id "../*3" of the switch object is not valid`},
+		{scenario{name: "star as an .id", cfg: mtu, sw: set("/interface/ethernet", "*2", ".id", "*")}, `the .id "*" of the switch object is not valid`},
 		{scenario{name: "disabled", sw: set("/interface/bridge/vlan", "*V8", "disabled", "yes")}, "disabled"},
 		{scenario{name: "dynamic", sw: set("/interface/bridge/vlan", "*V8", "dynamic", "1")}, "dynamic"},
 		{scenario{name: "vlan-filtering", sw: set("/interface/bridge", "*B", "vlan-filtering", "on")}, "vlan-filtering"},
@@ -576,6 +610,8 @@ func TestReconcileRejects(t *testing.T) {
 		{scenario{name: "current-untagged", sw: set("/interface/bridge/vlan", "*V8", "current-untagged", "sfp1,")}, "current-untagged"},
 		{scenario{name: "slaves", sw: set("/interface/bonding", "*A", "slaves", "sfp5,*1A")}, "*1A"},
 		{scenario{name: "bridge port interface", sw: set("/interface/bridge/port", "*P2", "interface", "*1A")}, "*1A"},
+
+		{scenario{name: "interface without a name", sw: func(f *fakeROS) { f.add("/interface", row{"type": "ether"}) }}, "no name"},
 
 		{scenario{name: "empty port name", cfg: func(c *Config) { port(c, PortSpec{}) }}, "name"},
 		{scenario{name: "comma in a bond name", cfg: func(c *Config) { c.Bonds[0].Name = "a,b" }}, "name"},
@@ -820,6 +856,22 @@ func TestReconcileApply(t *testing.T) {
 		done, err := apply(t, r)
 		if err == nil || !strings.Contains(err.Error(), "did not converge") || len(done) != 1 {
 			t.Fatalf("done %q, err %v", done, err)
+		}
+	})
+
+	t.Run("the actual mtu does not change", func(t *testing.T) {
+		f, r := scenario{cfg: func(c *Config) { c.Ports[0].MTU = 9000 }, sw: func(f *fakeROS) { f.lowMTU = true }}.start(t)
+		done, err := apply(t, r)
+		if err == nil || !strings.Contains(err.Error(), "did not converge: port sfp1") || len(done) != 1 {
+			t.Fatalf("done %q, err %v", done, err)
+		}
+		p, err := r.Plan(ctx)
+		if err != nil {
+			t.Fatal(err)
+		}
+		containsAll(t, "notes", p.Notes, []string{"port sfp1: the configured mtu is 9000 but the actual mtu is 1500"})
+		if done, err := r.Apply(ctx, p); err != nil || len(done) != 0 || len(f.writes) != 1 {
+			t.Fatalf("second run: %v, %q, %q", err, done, f.writes)
 		}
 	})
 
