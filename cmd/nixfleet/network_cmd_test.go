@@ -142,7 +142,7 @@ func TestNetworkReconcile(t *testing.T) {
 	})
 	t.Run("unifi", func(t *testing.T) {
 		_, err := run(t, func(c *network.Config) { c.Vendor, c.Device = "unifi", "aa:bb:cc:00:00:01" }, "--apply")
-		if err == nil || !strings.Contains(err.Error(), "nixfleet-bng") || len(requests) != 0 {
+		if err == nil || !strings.Contains(err.Error(), "unifi") || strings.Contains(err.Error(), "nixfleet-") || len(requests) != 0 {
 			t.Fatalf("err %v, requests %q", err, requests)
 		}
 	})

@@ -5,6 +5,7 @@ import (
 	"fmt"
 	"maps"
 	"net/http"
+	"regexp"
 	"slices"
 	"strconv"
 	"strings"
@@ -17,6 +18,7 @@ type Plan struct {
 	Refused []string // declared state that reconcile does not write
 	Kept    []string // live objects and values that Nix does not declare
 	Notes   []string
+	lowMTU  []string // ports with a configured mtu that the actual mtu does not reach
 }
 
 // Change is one write to the switch.
@@ -38,7 +40,7 @@ type Reconciler struct {
 // NewReconciler returns a reconciler for a RouterOS switch.
 func NewReconciler(cfg Config, password string) (*Reconciler, error) {
 	if cfg.Vendor == "unifi" {
-		return nil, fmt.Errorf("reconcile does not write to unifi switches yet (nixfleet-bng)")
+		return nil, fmt.Errorf("reconcile does not write to unifi switches yet")
 	}
 	f, err := NewFetcher(cfg, password)
 	if err != nil {
@@ -88,6 +90,11 @@ func (r *Reconciler) read(ctx context.Context) (rosState, error) {
 
 func checkRow(path string, row rosRow, names map[string]bool) error {
 	switch path {
+	case "/interface":
+		// An empty name in the set would accept a row that names no interface.
+		if row["name"] == "" {
+			return fmt.Errorf("a row has no name")
+		}
 	case "/interface/bridge/port":
 		if n, err := strconv.Atoi(row["pvid"]); err != nil || n < 1 || n > 4094 {
 			return fmt.Errorf("pvid %q is not 1 to 4094", row["pvid"])
@@ -221,6 +228,13 @@ func (r *Reconciler) Apply(ctx context.Context, p Plan) (done []string, err erro
 		return done, fmt.Errorf("check after apply: %w", err)
 	}
 	left := after.Refused
+	// A plan does not write that mtu again. Thus a port that newly has a low
+	// actual mtu did not converge.
+	for _, name := range after.lowMTU {
+		if !slices.Contains(p.lowMTU, name) {
+			left = append(left, fmt.Sprintf("port %s: the actual mtu is lower than the configured mtu", name))
+		}
+	}
 	for _, c := range after.Changes {
 		left = append(left, c.Desc)
 	}
@@ -245,7 +259,7 @@ type planner struct {
 	live    map[int]bool        // IDs of enabled entries
 	known   map[int]bool        // live or declared IDs
 	adds    map[int][]string    // ID -> ports that need the tag
-	err     error               // first object without an .id
+	err     error               // first object without a valid .id
 
 	// Writes, in the order that Apply sends them.
 	bondW, bportW, vlanW, pvidW, mtuW []Change
@@ -326,9 +340,12 @@ func (p *planner) note(format string, a ...any) {
 	p.Notes = append(p.Notes, fmt.Sprintf(format, a...))
 }
 
+// rosID is the form of an .id. The .id goes into the URL path of a write.
+var rosID = regexp.MustCompile(`^\*[0-9A-Za-z]+$`)
+
 func (p *planner) id(row rosRow, desc string) string {
-	if row[".id"] == "" && p.err == nil {
-		p.err = fmt.Errorf("%s: the switch object has no .id", desc)
+	if !rosID.MatchString(row[".id"]) && p.err == nil {
+		p.err = fmt.Errorf("%s: the .id %q of the switch object is not valid", desc, row[".id"])
 	}
 	return row[".id"]
 }
@@ -521,8 +538,9 @@ func (p *planner) mtu(want PortSpec) {
 	if iface["type"] == "bond" {
 		table, row = "/interface/bonding/", p.bond[want.Name]
 	}
-	if set, _ := strconv.Atoi(row["mtu"]); set > want.MTU {
+	if set, _ := strconv.Atoi(row["mtu"]); set >= want.MTU {
 		p.note("port %s: the configured mtu is %d but the actual mtu is %d", want.Name, set, got)
+		p.lowMTU = append(p.lowMTU, want.Name)
 		return
 	}
 	p.checkL2MTU(want.MTU, append([]string{want.Name}, p.members[want.Name]...)...)

@@ -153,6 +153,11 @@ $(blkid -s UUID -o value "$PART2" | xargs -I{} echo "UUID={}  /boot      ext4  d
 $(blkid -s UUID -o value "$PART1" | xargs -I{} echo "UUID={}  /boot/efi  vfat  umask=0077  0  1")
 FSTAB
 
+# /var/log is a ZFS dataset. journald must flush to it after the mount.
+mkdir -p /target/etc/systemd/system/systemd-journal-flush.service.d
+printf '[Unit]\nAfter=zfs-mount.service\n' \
+  > /target/etc/systemd/system/systemd-journal-flush.service.d/10-zfs-mount.conf
+
 # ============================================================================
 # Step 9: Write crypttab for TPM2 auto-unlock
 # ============================================================================
