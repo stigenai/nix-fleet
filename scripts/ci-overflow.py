@@ -101,7 +101,8 @@ def pct(values, p):
 
 def analyze(jobs, start, stop):
     jobs = [j for j in {j["id"]: j for j in jobs}.values()
-            if j["runner_name"] and j["completed_at"] and j["conclusion"] != "skipped"]
+            if j["runner_name"] and j["completed_at"] and j["conclusion"] != "skipped"
+            and j["created_at"] <= j["completed_at"]]  # later: a copy made by a re-run
     for j in jobs:
         label = (j["labels"] or [""])[0]
         j["pool"] = ("fleet" if label.startswith("fleet") else
@@ -163,6 +164,8 @@ def self_test():
     f, d = analyze([job(1, "fleet-a", end="00:30"),
                     overflow,
                     dict(overflow),  # the same id counts once
+                    # a re-run lists a job it did not run again, with a new id
+                    overflow | {"id": 12, "created_at": "2026-01-01T01:00:00Z"},
                     job(3, "depot-u", "pinned"),
                     job(4, "depot-u-arm-4"),
                     job(5, "depot-u") | {"conclusion": "skipped"},
