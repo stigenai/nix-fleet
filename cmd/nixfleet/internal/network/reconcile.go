@@ -5,6 +5,7 @@ import (
 	"fmt"
 	"maps"
 	"net/http"
+	"regexp"
 	"slices"
 	"strconv"
 	"strings"
@@ -250,7 +251,7 @@ type planner struct {
 	live    map[int]bool        // IDs of enabled entries
 	known   map[int]bool        // live or declared IDs
 	adds    map[int][]string    // ID -> ports that need the tag
-	err     error               // first object without an .id
+	err     error               // first object without a valid .id
 
 	// Writes, in the order that Apply sends them.
 	bondW, bportW, vlanW, pvidW, mtuW []Change
@@ -331,9 +332,12 @@ func (p *planner) note(format string, a ...any) {
 	p.Notes = append(p.Notes, fmt.Sprintf(format, a...))
 }
 
+// rosID is the form of an .id. The .id goes into the URL path of a write.
+var rosID = regexp.MustCompile(`^\*[0-9A-Za-z]+$`)
+
 func (p *planner) id(row rosRow, desc string) string {
-	if row[".id"] == "" && p.err == nil {
-		p.err = fmt.Errorf("%s: the switch object has no .id", desc)
+	if !rosID.MatchString(row[".id"]) && p.err == nil {
+		p.err = fmt.Errorf("%s: the .id %q of the switch object is not valid", desc, row[".id"])
 	}
 	return row[".id"]
 }
