@@ -146,6 +146,9 @@ func TestDiff(t *testing.T) {
 			{Name: "p1", Up: true, MTU: 9000, PVID: 3, Tagged: []int{8}},
 			{Name: "p2", Up: false, MTU: 1500, PVID: 1},
 			{Name: "p3", Up: true, PVID: 3},
+			{Name: "p4", Up: true}, // bond member: no bridge port, so PVID 0
+			{Name: "p6", Up: true, PVID: 3},
+			{Name: "bond1", Up: true}, // declared bond that is not in the bridge
 		},
 		Bonds: []Bond{{"bond1", []string{"p4", "p5"}}},
 	}
@@ -156,7 +159,7 @@ func TestDiff(t *testing.T) {
 	}{
 		{"in sync", Config{
 			VLANs: []VLAN{{1, "default"}, {3, ""}, {8, ""}},
-			Ports: []PortSpec{{Name: "p1", Host: "hs-2", PVID: 3, Tagged: []int{8}, MTU: 9000}},
+			Ports: []PortSpec{{Name: "p1", Host: "hs-2", PVID: 3, Tagged: []int{8}, MTU: 9000}, {Name: "p4", PVID: 1}},
 			Bonds: []Bond{{"bond1", []string{"p5", "p4"}}},
 		}, nil},
 		{"drift", Config{
@@ -164,7 +167,10 @@ func TestDiff(t *testing.T) {
 			Ports: []PortSpec{
 				{Name: "p2", Host: "hs-3", PVID: 3, Tagged: []int{8}, MTU: 9000},
 				{Name: "p3", PVID: 3, MTU: 9000},
+				{Name: "p4", PVID: 3},
+				{Name: "p6", PVID: 1},
 				{Name: "p9"},
+				{Name: "bond1", PVID: 1},
 			},
 			Bonds: []Bond{{"bond1", []string{"p4"}}, {"bond2", nil}},
 		}, []string{
@@ -174,7 +180,10 @@ func TestDiff(t *testing.T) {
 			"port p2 (hs-3): tagged [], want [8]",
 			"port p2 (hs-3): mtu 1500, want 9000",
 			"port p3: mtu not reported by the API, want 9000",
+			"port p4: pvid 0, want 3",
+			"port p6: pvid 3, want 1",
 			"port p9: not found",
+			"port bond1: pvid 0, want 1",
 			"bond bond1: members [p4 p5], want [p4]",
 			"bond bond2: missing",
 		}},
