@@ -147,6 +147,7 @@ func TestDiff(t *testing.T) {
 			{Name: "p2", Up: false, MTU: 1500, PVID: 1},
 			{Name: "p3", Up: true, PVID: 3},
 			{Name: "p4", Up: true}, // bond member: no bridge port, so PVID 0
+			{Name: "p6", Up: true, PVID: 3},
 		},
 		Bonds: []Bond{{"bond1", []string{"p4", "p5"}}},
 	}
@@ -166,6 +167,7 @@ func TestDiff(t *testing.T) {
 				{Name: "p2", Host: "hs-3", PVID: 3, Tagged: []int{8}, MTU: 9000},
 				{Name: "p3", PVID: 3, MTU: 9000},
 				{Name: "p4", PVID: 3},
+				{Name: "p6", PVID: 1},
 				{Name: "p9"},
 			},
 			Bonds: []Bond{{"bond1", []string{"p4"}}, {"bond2", nil}},
@@ -177,6 +179,7 @@ func TestDiff(t *testing.T) {
 			"port p2 (hs-3): mtu 1500, want 9000",
 			"port p3: mtu not reported by the API, want 9000",
 			"port p4: pvid 0, want 3",
+			"port p6: pvid 3, want 1",
 			"port p9: not found",
 			"bond bond1: members [p4 p5], want [p4]",
 			"bond bond2: missing",
