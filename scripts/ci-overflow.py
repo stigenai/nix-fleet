@@ -159,10 +159,19 @@ def self_test():
         return {"id": i, "repo": "o/r", "workflow_name": "CI", "name": name, "labels": [label],
                 "runner_name": "x", "conclusion": "success", "created_at": created,
                 "started_at": created, "completed_at": f"2026-01-01T{end}:00Z"}
+    overflow = job(2, "depot-u", "t (2)", "2026-01-01T00:05:00Z", "00:15")
     f, d = analyze([job(1, "fleet-a", end="00:30"),
-                    job(2, "depot-u", "t (2)", "2026-01-01T00:05:00Z", "00:15"),  # overflow
+                    overflow,
+                    dict(overflow),  # the same id counts once
                     job(3, "depot-u", "pinned"),
-                    job(4, "depot-u-arm-4")], "2026-01-01", "2026-01-02")
+                    job(4, "depot-u-arm-4"),
+                    job(5, "depot-u") | {"conclusion": "skipped"},
+                    job(6, "depot-u") | {"runner_name": ""},
+                    job(7, "depot-u") | {"completed_at": None},  # in progress
+                    job(8, "depot-u", created="2025-12-31T23:59:59Z"),  # before FROM
+                    job(9, "depot-u", created="2026-01-02T00:00:00Z"),  # at TO
+                    job(10, "depot-u") | {"repo": "o/other"},
+                    job(11, "ubuntu-latest")], "2026-01-01", "2026-01-02")
     assert [j["id"] for j in f] == [1] and [j["id"] for j in d] == [2], (f, d)
     assert d[0]["load"] == 1 and d[0]["min"] == 10, d
     print("ok")
