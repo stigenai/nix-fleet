@@ -36,7 +36,9 @@ let
   };
 
   # The upstream guest kernel plus CONFIG_PROC_CHILDREN. Ubuntu has this option,
-  # and CI jobs read /proc/<pid>/task/<tid>/children. Upstream uses no patches
+  # and CI jobs read /proc/<pid>/task/<tid>/children. The guest also gets BTF,
+  # kprobes and function tracing, so that CI can run BPF kernel tests (beveil
+  # verify-bpf). These act in the guest only. Upstream uses no patches
   # and no modules for this version. Take the version from the config file name
   # in the release when you update Kata.
   kernelVersion = "6.18.62";
@@ -53,6 +55,7 @@ let
       elfutils
       flex
       openssl
+      pahole
       perl
       python3
       zstd
@@ -60,18 +63,32 @@ let
     buildInputs = with pkgs; [
       elfutils
       openssl
+      zlib
     ];
     enableParallelBuilding = true;
     dontFixup = true;
     postPatch = "patchShebangs scripts tools";
     configurePhase = ''
       tar --zstd -xOf ${release} --wildcards '*/share/kata-containers/config-${kernelVersion}-[0-9][0-9][0-9]' > .config
-      ./scripts/config --enable PROC_CHILDREN
+      ./scripts/config --enable PROC_CHILDREN \
+        --enable DEBUG_KERNEL --disable DEBUG_INFO_NONE --disable DEBUG_INFO_REDUCED \
+        --enable DEBUG_INFO_DWARF5 --enable DEBUG_INFO_BTF \
+        --enable BPF_SYSCALL --enable BPF_JIT --enable CGROUP_BPF --enable KALLSYMS \
+        --enable FTRACE --enable FUNCTION_TRACER --enable DYNAMIC_FTRACE \
+        --enable KPROBES --enable KPROBE_EVENTS --enable BPF_EVENTS \
+        --enable NET_SCHED --enable NET_CLS_ACT --enable NET_CLS_BPF
       make olddefconfig
-      grep -q '^CONFIG_PROC_CHILDREN=y' .config
+      for o in PROC_CHILDREN DEBUG_INFO_BTF DYNAMIC_FTRACE_WITH_DIRECT_CALLS KPROBES BPF_EVENTS CGROUP_BPF NET_CLS_ACT; do
+        grep -q "^CONFIG_$o=y" .config || { echo "CONFIG_$o is not set"; exit 1; }
+      done
     '';
     buildFlags = [ "vmlinux" ];
-    installPhase = "install -D -m 0444 vmlinux $out/vmlinux";
+    # Remove the DWARF data (hundreds of MB). The BTF section stays.
+    installPhase = ''
+      strip --strip-debug vmlinux
+      readelf -S vmlinux | grep -q '\.BTF'
+      install -D -m 0444 vmlinux $out/vmlinux
+    '';
   };
 
   # The Kata agent formats each emptyDir with `mkfs.ext4 -I 128`. ext4 then keeps
