@@ -56,6 +56,9 @@ jobs:
           done
           shellcheck installer/*.sh
 
+      - name: Test the CI overflow script
+        run: python3 scripts/ci-overflow.py self-test
+
       - name: Set up Go
         uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
         with:
