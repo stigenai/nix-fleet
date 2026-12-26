@@ -74,11 +74,11 @@ let
         --enable DEBUG_KERNEL --disable DEBUG_INFO_NONE --disable DEBUG_INFO_REDUCED \
         --enable DEBUG_INFO_DWARF5 --enable DEBUG_INFO_BTF \
         --enable BPF_SYSCALL --enable BPF_JIT --enable CGROUP_BPF --enable KALLSYMS \
-        --enable FTRACE --enable FUNCTION_TRACER --enable DYNAMIC_FTRACE \
+        --enable FTRACE --enable FUNCTION_TRACER --enable DYNAMIC_FTRACE --enable FTRACE_SYSCALLS \
         --enable KPROBES --enable KPROBE_EVENTS --enable BPF_EVENTS \
-        --enable NET_SCHED --enable NET_CLS_ACT --enable NET_CLS_BPF
+        --enable NET_SCHED --enable NET_CLS_ACT --enable NET_CLS_BPF --enable DUMMY
       make olddefconfig
-      for o in PROC_CHILDREN DEBUG_INFO_BTF DYNAMIC_FTRACE_WITH_DIRECT_CALLS KPROBES BPF_EVENTS CGROUP_BPF NET_CLS_ACT; do
+      for o in PROC_CHILDREN DEBUG_INFO_BTF DYNAMIC_FTRACE_WITH_DIRECT_CALLS KPROBES BPF_EVENTS CGROUP_BPF NET_CLS_ACT FTRACE_SYSCALLS DUMMY; do
         grep -q "^CONFIG_$o=y" .config || { echo "CONFIG_$o is not set"; exit 1; }
       done
     '';
