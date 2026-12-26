@@ -38,7 +38,7 @@ type Reconciler struct {
 // NewReconciler returns a reconciler for a RouterOS switch.
 func NewReconciler(cfg Config, password string) (*Reconciler, error) {
 	if cfg.Vendor == "unifi" {
-		return nil, fmt.Errorf("reconcile does not write to unifi switches yet (nixfleet-bng)")
+		return nil, fmt.Errorf("reconcile does not write to unifi switches yet")
 	}
 	f, err := NewFetcher(cfg, password)
 	if err != nil {
