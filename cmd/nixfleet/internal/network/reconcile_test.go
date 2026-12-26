@@ -563,6 +563,8 @@ func TestReconcileRejects(t *testing.T) {
 		{scenario{name: "empty .id of a bridge port", cfg: func(c *Config) { port(c, PortSpec{Name: "sfp2", PVID: 8}) }, sw: set("/interface/bridge/port", "*P3", ".id", "")}, ".id"},
 		{scenario{name: "empty .id of a bond", cfg: func(c *Config) { c.Bonds[0].Members = []string{"sfp5", "sfp6", "sfp3"} }, sw: set("/interface/bonding", "*A", ".id", "")}, ".id"},
 		{scenario{name: "path in an .id", cfg: mtu, sw: set("/interface/ethernet", "*2", ".id", "*2/../*3")}, `the .id "*2/../*3" of the switch object is not valid`},
+		{scenario{name: "slash in an .id", cfg: mtu, sw: set("/interface/ethernet", "*2", ".id", "*2/3")}, `the .id "*2/3" of the switch object is not valid`},
+		{scenario{name: "dot in an .id", cfg: mtu, sw: set("/interface/ethernet", "*2", ".id", "*2.3")}, `the .id "*2.3" of the switch object is not valid`},
 		{scenario{name: "query in an .id", cfg: mtu, sw: set("/interface/ethernet", "*2", ".id", "*2?x")}, `the .id "*2?x" of the switch object is not valid`},
 		{scenario{name: "fragment in an .id", cfg: mtu, sw: set("/interface/ethernet", "*2", ".id", "*2#x")}, `the .id "*2#x" of the switch object is not valid`},
 		{scenario{name: "percent in an .id", cfg: mtu, sw: set("/interface/ethernet", "*2", ".id", "*2%2F")}, `the .id "*2%2F" of the switch object is not valid`},
