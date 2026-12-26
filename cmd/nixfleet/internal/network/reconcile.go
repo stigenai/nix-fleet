@@ -88,6 +88,11 @@ func (r *Reconciler) read(ctx context.Context) (rosState, error) {
 
 func checkRow(path string, row rosRow, names map[string]bool) error {
 	switch path {
+	case "/interface":
+		// An empty name in the set would accept a row that names no interface.
+		if row["name"] == "" {
+			return fmt.Errorf("a row has no name")
+		}
 	case "/interface/bridge/port":
 		if n, err := strconv.Atoi(row["pvid"]); err != nil || n < 1 || n > 4094 {
 			return fmt.Errorf("pvid %q is not 1 to 4094", row["pvid"])

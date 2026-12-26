@@ -577,6 +577,8 @@ func TestReconcileRejects(t *testing.T) {
 		{scenario{name: "slaves", sw: set("/interface/bonding", "*A", "slaves", "sfp5,*1A")}, "*1A"},
 		{scenario{name: "bridge port interface", sw: set("/interface/bridge/port", "*P2", "interface", "*1A")}, "*1A"},
 
+		{scenario{name: "interface without a name", sw: func(f *fakeROS) { f.add("/interface", row{"type": "ether"}) }}, "no name"},
+
 		{scenario{name: "empty port name", cfg: func(c *Config) { port(c, PortSpec{}) }}, "name"},
 		{scenario{name: "comma in a bond name", cfg: func(c *Config) { c.Bonds[0].Name = "a,b" }}, "name"},
 		{scenario{name: "comma in a member", cfg: func(c *Config) { c.Bonds[0].Members = []string{"sfp5,sfp6"} }}, "name"},
