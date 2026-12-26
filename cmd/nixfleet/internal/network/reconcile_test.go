@@ -545,6 +545,16 @@ func TestReconcileGuard(t *testing.T) {
 	}
 }
 
+// The .id goes into a URL path. This test holds rosID to ASCII letters and digits.
+func TestROSIDCharacters(t *testing.T) {
+	const allowed = "0123456789ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz"
+	for r := range rune(128) {
+		if got, want := rosID.MatchString("*2"+string(r)), strings.ContainsRune(allowed, r); got != want {
+			t.Errorf("rosID matches %q: %v, want %v", "*2"+string(r), got, want)
+		}
+	}
+}
+
 func TestReconcileRejects(t *testing.T) {
 	if r, err := NewReconciler(Config{Vendor: "acme"}, "pw"); err == nil || r != nil {
 		t.Fatalf("unknown vendor: %v, %v", r, err)
