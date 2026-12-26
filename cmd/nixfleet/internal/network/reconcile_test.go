@@ -545,13 +545,20 @@ func TestReconcileGuard(t *testing.T) {
 	}
 }
 
-// The .id goes into a URL path. This test holds rosID to ASCII letters and digits.
+// The .id goes into a URL path. This test holds rosID to "*" and then ASCII letters and digits.
 func TestROSIDCharacters(t *testing.T) {
 	const allowed = "0123456789ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz"
-	for r := range rune(128) {
-		if got, want := rosID.MatchString("*2"+string(r)), strings.ContainsRune(allowed, r); got != want {
-			t.Errorf("rosID matches %q: %v, want %v", "*2"+string(r), got, want)
+	check := func(id string, want bool) {
+		if got := rosID.MatchString(id); got != want {
+			t.Errorf("rosID matches %q: %v, want %v", id, got, want)
 		}
+	}
+	for r := range rune(256) {
+		ok := strings.ContainsRune(allowed, r)
+		check("*"+string(r), ok)       // first character after "*"
+		check("*2"+string(r), ok)      // later character
+		check(string(r)+"2", r == '*') // prefix
+		check(string(r)+"*2", false)   // nothing before "*"
 	}
 }
 
