@@ -140,9 +140,12 @@ def self_test():
                     job(8, "depot-u", created="2025-12-31T23:59:59Z"),  # before FROM
                     job(9, "depot-u", created="2026-01-02T00:00:00Z") | {"completed_at": "2026-01-02T00:10:00Z"},  # at TO
                     job(10, "depot-u") | {"repo": "o/other"},
+                    job(13, "depot-u") | {"workflow_name": "Release"},
+                    job(14, "x") | {"labels": []},
                     job(11, "ubuntu-latest")], "2026-01-01", "2026-01-02T00:00:00Z")
     assert [j["id"] for j in f] == [1] and [j["id"] for j in d] == [2], (f, d)
     assert d[0]["min"] == 10, d
+    assert seconds("2026-01-01T00:00:01Z", "2026-01-01T00:00:00Z") == 0  # never negative
 
     out = io.StringIO()
     with contextlib.redirect_stdout(out):
@@ -178,7 +181,7 @@ def test_gh():
 
 def test_fetch(job):
     day = "2026-01-01"
-    too_many = False
+    too_many, asked = False, set()
 
     def fake(*args):
         if args[0] == "repo":
@@ -196,8 +199,10 @@ def test_fetch(job):
         elif created == f"{day}..{day}":
             total, runs = 1001, []
         else:
+            asked.add(created)
             first = created.startswith(f"{day}T00")
-            total, runs = (1001 if too_many else int(first)), [2] if first else []
+            # 1000 runs is the most that the API returns, so it is not too many
+            total, runs = (1001 if too_many else 1000 if first else 0), [2] if first else []
         return json.dumps({"total_count": total, "workflow_runs": [{"id": r} for r in runs]})
 
     global gh
@@ -209,6 +214,8 @@ def test_fetch(job):
             with open(out) as fh:
                 got = sorted(json.loads(line)["id"] for line in fh)
             assert got == [*range(1000, 1101), *range(2000, 2101)], got
+            hours = "00-02 03-05 06-08 09-11 12-14 15-17 18-20 21-23".split()
+            assert asked == {f"{day}T{h[:2]}:00:00Z..{day}T{h[3:]}:59:59Z" for h in hours}, asked
             too_many = True
             assert exits(fetch, "o", day, day, out)
     finally:
