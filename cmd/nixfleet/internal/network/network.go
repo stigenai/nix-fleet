@@ -184,7 +184,8 @@ func diffPort(want PortSpec, ports []Port) []string {
 	if want.Host != "" && !got.Up {
 		out = append(out, fmt.Sprintf("port %s: link down", label))
 	}
-	if want.PVID != 0 && got.PVID != want.PVID {
+	// Live PVID 0 is a port with no bridge port. It needs no write for the Nix default of 1.
+	if want.PVID != 0 && got.PVID != want.PVID && !(got.PVID == 0 && want.PVID == 1) {
 		out = append(out, fmt.Sprintf("port %s: pvid %d, want %d", label, got.PVID, want.PVID))
 	}
 	if !sameSet(want.Tagged, got.Tagged) {
