@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""How many fleet-eligible CI job minutes ran on Depot. Read-only (GitHub API via gh).
+"""How many fleet-eligible CI job minutes ran on Depot. Read-only (GitHub API through gh).
 
   ci-overflow.py fetch ORG FIRST_DAY LAST_DAY jobs.jsonl     # days are YYYY-MM-DD, UTC
   ci-overflow.py report jobs.jsonl FROM TO                   # ISO prefixes, TO excluded
@@ -8,13 +8,14 @@
 Overflow = D / (F + D), in minutes of jobs that started in [FROM, TO). F ran on a
 fleet* label. D ran on an amd64 depot* label, and the same repository, workflow and
 job name (numbers ignored) ran on the fleet at least once in the file. Other Depot
-jobs are pinned there and do not count.
+jobs are pinned there and do not count. A re-run lists each job that it did not run
+again a second time. That copy does not count.
 
 ponytail: a job pinned to Depot after it ran on the fleet still counts, so use a
 file whose days share one routing. A re-run of a run created before FIRST_DAY is
 missed.
 """
-import bisect, collections, json, os, re, subprocess, sys, time
+import contextlib, io, json, os, re, subprocess, sys, tempfile, time
 from concurrent.futures import ThreadPoolExecutor
 from datetime import date, datetime, timedelta
 
@@ -73,7 +74,7 @@ def fetch(org, first, last, out):
     def jobs(run):
         repo, run_id = run
         keys = ("id", "name", "workflow_name", "labels", "runner_name", "conclusion",
-                "created_at", "started_at", "completed_at", "steps")
+                "created_at", "started_at", "completed_at")
         return [{k: j[k] for k in keys} | {"repo": repo}
                 for j in pages(f"repos/{repo}/actions/runs/{run_id}/jobs?filter=all", "jobs")]
 
@@ -94,11 +95,6 @@ def key(j):
     return j["repo"], j["workflow_name"], re.sub(r"\d+", "N", j["name"])
 
 
-def pct(values, p):
-    v = sorted(values)
-    return v[min(len(v) - 1, int(p * len(v)))] if v else 0
-
-
 def analyze(jobs, start, stop):
     jobs = [j for j in {j["id"]: j for j in jobs}.values()
             if j["runner_name"] and j["completed_at"] and j["conclusion"] != "skipped"
@@ -113,10 +109,6 @@ def analyze(jobs, start, stop):
     window = [j for j in jobs if start <= j["started_at"] < stop]
     f = [j for j in window if j["pool"] == "fleet"]
     d = [j for j in window if j["pool"] == "depot" and key(j) in on_fleet]
-    begun = sorted(j["started_at"] for j in fleet)
-    ended = sorted(j["completed_at"] for j in fleet)
-    for j in d:  # fleet jobs that ran when GitHub queued this one
-        j["load"] = bisect.bisect_right(begun, j["created_at"]) - bisect.bisect_right(ended, j["created_at"])
     return f, d
 
 
@@ -127,32 +119,6 @@ def report(jobs, start, stop):
         sys.exit("no fleet-eligible jobs in the window")
     print(f"window {start} .. {stop}")
     print(f"overflow {100 * dm / (fm + dm):.1f}%  ({dm:.0f} of {fm + dm:.0f} eligible min)")
-    for limit in (40, 55, 64, 75):
-        x = sum(j["min"] for j in d if j["load"] < limit)
-        print(f"  overflow min queued with fewer than {limit} fleet jobs running: {x:.0f}")
-    for name, group in (("fleet", f), ("depot overflow", d)):
-        queue = [seconds(j["created_at"], j["started_at"]) for j in group]
-        run = [j["min"] for j in group]
-        print(f"{name}: jobs {len(group)}; queue s p50/p95/p99 "
-              + "/".join(f"{pct(queue, p):.0f}" for p in (.5, .95, .99))
-              + "; run min p50/p95 " + "/".join(f"{pct(run, p):.1f}" for p in (.5, .95)))
-    by = collections.defaultdict(lambda: {"fleet": [], "depot": []})
-    for j in f + d:
-        by[key(j)][j["pool"]].append(j)
-    print("top jobs by eligible minutes (successful runs: median minutes; slowest fleet steps in s)")
-    for k, g in sorted(by.items(), key=lambda x: -sum(j["min"] for p in x[1].values() for j in p))[:10]:
-        ok = {p: [j for j in v if j["conclusion"] == "success"] for p, v in g.items()}
-        med = {p: pct([j["min"] for j in v], .5) for p, v in ok.items()}
-        print(f"  {sum(j['min'] for p in g.values() for j in p):7.0f}  {' / '.join(k)}: "
-              f"fleet {med['fleet']:.1f} (n={len(ok['fleet'])}), depot {med['depot']:.1f} (n={len(ok['depot'])})")
-        steps = collections.defaultdict(lambda: {"fleet": [], "depot": []})
-        for p, v in ok.items():
-            for j in v:
-                for s in j.get("steps") or []:
-                    if s["started_at"] and s["completed_at"]:
-                        steps[s["name"]][p].append(seconds(s["started_at"], s["completed_at"]))
-        for n, s in sorted(steps.items(), key=lambda x: -pct(x[1]["fleet"], .5))[:2]:
-            print(f"           step {n[:60]}: fleet {pct(s['fleet'], .5):.0f}, depot {pct(s['depot'], .5):.0f}")
 
 
 def self_test():
@@ -176,8 +142,76 @@ def self_test():
                     job(10, "depot-u") | {"repo": "o/other"},
                     job(11, "ubuntu-latest")], "2026-01-01", "2026-01-02T00:00:00Z")
     assert [j["id"] for j in f] == [1] and [j["id"] for j in d] == [2], (f, d)
-    assert d[0]["load"] == 1 and d[0]["min"] == 10, d
+    assert d[0]["min"] == 10, d
+
+    out = io.StringIO()
+    with contextlib.redirect_stdout(out):
+        report([job(1, "fleet-a", end="00:30"), job(2, "depot-u", "t (2)")], "2026-01-01", "2026-01-02")
+    assert "overflow 25.0%  (10 of 40 eligible min)" in out.getvalue(), out.getvalue()
+    assert exits(report, [], "2026-01-01", "2026-01-02")
+
+    test_gh()
+    test_fetch(job)
     print("ok")
+
+
+def exits(fn, *args):
+    try:
+        fn(*args)
+    except SystemExit:
+        return True
+    return False
+
+
+def test_gh():
+    real_run, real_sleep = subprocess.run, time.sleep
+    replies = [(1, "API rate limit exceeded"), (1, "boom"), (1, "boom"), (0, "")]
+    waits = []
+    subprocess.run = lambda *a, **k: subprocess.CompletedProcess(a, replies[0][0], "out", replies.pop(0)[1])
+    time.sleep = waits.append
+    try:
+        with contextlib.redirect_stderr(io.StringIO()):
+            assert gh("api") == "out" and waits == [300, 1, 2], waits
+    finally:
+        subprocess.run, time.sleep = real_run, real_sleep
+
+
+def test_fetch(job):
+    day = "2026-01-01"
+    too_many = False
+
+    def fake(*args):
+        if args[0] == "repo":
+            return "o/small\no/big\n"
+        url = args[1]
+        page = int(url.rsplit("&page=", 1)[1])
+        if "/jobs?" in url:  # a full first page, then one job on the second
+            run = int(url.split("/")[-2])
+            ids = [run * 1000 + i for i in range(100)] if page == 1 else [run * 1000 + 100] if page == 2 else []
+            return json.dumps({"jobs": [job(i, "fleet-a") for i in ids]})
+        created = url.split("created=")[1].split("&")[0]
+        if url.startswith("repos/o/small/"):
+            total, runs = 1, [1]
+        elif created == f"{day}..{day}":
+            total, runs = 1001, []
+        else:
+            first = created.startswith(f"{day}T00")
+            total, runs = (1001 if too_many else int(first)), [2] if first else []
+        return json.dumps({"total_count": total, "workflow_runs": [{"id": r} for r in runs]})
+
+    global gh
+    real, gh = gh, fake
+    try:
+        with tempfile.TemporaryDirectory() as tmp, contextlib.redirect_stderr(io.StringIO()):
+            out = os.path.join(tmp, "jobs.jsonl")
+            fetch("o", day, day, out)
+            with open(out) as fh:
+                got = sorted(json.loads(line)["id"] for line in fh)
+            assert got == [*range(1000, 1101), *range(2000, 2101)], got
+            too_many = True
+            assert exits(fetch, "o", day, day, out)
+    finally:
+        gh = real
 
 
 if __name__ == "__main__":
