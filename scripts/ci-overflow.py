@@ -171,7 +171,7 @@ def self_test():
                     job(8, "depot-u", created="2025-12-31T23:59:59Z"),  # before FROM
                     job(9, "depot-u", created="2026-01-02T00:00:00Z"),  # at TO
                     job(10, "depot-u") | {"repo": "o/other"},
-                    job(11, "ubuntu-latest")], "2026-01-01", "2026-01-02")
+                    job(11, "ubuntu-latest")], "2026-01-01", "2026-01-02T00:00:00Z")
     assert [j["id"] for j in f] == [1] and [j["id"] for j in d] == [2], (f, d)
     assert d[0]["load"] == 1 and d[0]["min"] == 10, d
     print("ok")
