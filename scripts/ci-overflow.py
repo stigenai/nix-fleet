@@ -186,6 +186,7 @@ def test_fetch(job):
         url = args[1]
         page = int(url.rsplit("&page=", 1)[1])
         if "/jobs?" in url:  # a full first page, then one job on the second
+            assert "filter=all" in url, url  # earlier attempts used runner minutes too
             run = int(url.split("/")[-2])
             ids = [run * 1000 + i for i in range(100)] if page == 1 else [run * 1000 + 100] if page == 2 else []
             return json.dumps({"jobs": [job(i, "fleet-a") for i in ids]})
