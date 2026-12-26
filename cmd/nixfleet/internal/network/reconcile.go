@@ -18,6 +18,7 @@ type Plan struct {
 	Refused []string // declared state that reconcile does not write
 	Kept    []string // live objects and values that Nix does not declare
 	Notes   []string
+	lowMTU  []string // ports with a configured mtu that the actual mtu does not reach
 }
 
 // Change is one write to the switch.
@@ -227,6 +228,13 @@ func (r *Reconciler) Apply(ctx context.Context, p Plan) (done []string, err erro
 		return done, fmt.Errorf("check after apply: %w", err)
 	}
 	left := after.Refused
+	// A plan does not write that mtu again. Thus a port that newly has a low
+	// actual mtu did not converge.
+	for _, name := range after.lowMTU {
+		if !slices.Contains(p.lowMTU, name) {
+			left = append(left, fmt.Sprintf("port %s: the actual mtu is lower than the configured mtu", name))
+		}
+	}
 	for _, c := range after.Changes {
 		left = append(left, c.Desc)
 	}
@@ -530,8 +538,9 @@ func (p *planner) mtu(want PortSpec) {
 	if iface["type"] == "bond" {
 		table, row = "/interface/bonding/", p.bond[want.Name]
 	}
-	if set, _ := strconv.Atoi(row["mtu"]); set > want.MTU {
+	if set, _ := strconv.Atoi(row["mtu"]); set >= want.MTU {
 		p.note("port %s: the configured mtu is %d but the actual mtu is %d", want.Name, set, got)
+		p.lowMTU = append(p.lowMTU, want.Name)
 		return
 	}
 	p.checkL2MTU(want.MTU, append([]string{want.Name}, p.members[want.Name]...)...)

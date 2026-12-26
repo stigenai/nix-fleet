@@ -23,6 +23,7 @@ type fakeROS struct {
 	short  string // path of a GET whose answer stops early
 	drop   string // path prefix of a write that closes the connection
 	ignore bool   // accept each write but do not change the state
+	lowMTU bool   // a PATCH changes the configured mtu, not the actual mtu
 	after  func() // runs when a write arrives
 	nextID int
 }
@@ -136,7 +137,7 @@ func (f *fakeROS) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		for k, v := range body {
 			target[k] = v
 		}
-		if mtu := body["mtu"]; mtu != "" {
+		if mtu := body["mtu"]; mtu != "" && !f.lowMTU {
 			iface := f.row("/interface", "name", target["name"])
 			iface["mtu"], iface["actual-mtu"] = mtu, mtu
 		}
@@ -319,9 +320,15 @@ func TestReconcilePlan(t *testing.T) {
 			want: []string{`PATCH /rest/interface/ethernet/*2 {"mtu":"9000"}`}},
 		{scenario: scenario{name: "equal mtu is not kept", cfg: func(c *Config) { c.Ports[0].MTU = 1500 }},
 			all: []string{"port ether1: not declared", "port sfp2: not declared", "port sfp3: not declared", "port sfp4: not declared"}},
-		{scenario: scenario{name: "configured mtu equal to declared is written", cfg: func(c *Config) { c.Ports[0].MTU = 9000 },
+		{scenario: scenario{name: "configured mtu equal to declared is a note", cfg: func(c *Config) { c.Ports[0].MTU = 9000 },
 			sw: func(f *fakeROS) { f.row("/interface/ethernet", "name", "sfp1")["mtu"] = "9000" }},
-			want: []string{`PATCH /rest/interface/ethernet/*2 {"mtu":"9000"}`}},
+			note: []string{"port sfp1: the configured mtu is 9000 but the actual mtu is 1500"}},
+		{scenario: scenario{name: "configured mtu equal to declared with a small l2mtu", cfg: func(c *Config) { c.Ports[0].MTU = 9000 },
+			sw: func(f *fakeROS) {
+				e := f.row("/interface/ethernet", "name", "sfp1")
+				e["mtu"], e["l2mtu"] = "9000", "1598"
+			}},
+			note: []string{"port sfp1: the configured mtu is 9000 but the actual mtu is 1500"}},
 		{scenario: scenario{name: "l2mtu just large enough", cfg: func(c *Config) { c.Ports[0].MTU = 9000 },
 			sw: func(f *fakeROS) { f.row("/interface/ethernet", "name", "sfp1")["l2mtu"] = "9004" }},
 			want: []string{`PATCH /rest/interface/ethernet/*2 {"mtu":"9000"}`}},
@@ -830,6 +837,22 @@ func TestReconcileApply(t *testing.T) {
 		done, err := apply(t, r)
 		if err == nil || !strings.Contains(err.Error(), "did not converge") || len(done) != 1 {
 			t.Fatalf("done %q, err %v", done, err)
+		}
+	})
+
+	t.Run("the actual mtu does not change", func(t *testing.T) {
+		f, r := scenario{cfg: func(c *Config) { c.Ports[0].MTU = 9000 }, sw: func(f *fakeROS) { f.lowMTU = true }}.start(t)
+		done, err := apply(t, r)
+		if err == nil || !strings.Contains(err.Error(), "did not converge: port sfp1") || len(done) != 1 {
+			t.Fatalf("done %q, err %v", done, err)
+		}
+		p, err := r.Plan(ctx)
+		if err != nil {
+			t.Fatal(err)
+		}
+		containsAll(t, "notes", p.Notes, []string{"port sfp1: the configured mtu is 9000 but the actual mtu is 1500"})
+		if done, err := r.Apply(ctx, p); err != nil || len(done) != 0 || len(f.writes) != 1 {
+			t.Fatalf("second run: %v, %q, %q", err, done, f.writes)
 		}
 	})
 
