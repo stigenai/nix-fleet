@@ -142,7 +142,8 @@ def self_test():
                     job(10, "depot-u") | {"repo": "o/other"},
                     job(13, "depot-u") | {"workflow_name": "Release"},
                     job(14, "x") | {"labels": []},
-                    job(11, "ubuntu-latest")], "2026-01-01", "2026-01-02T00:00:00Z")
+                    job(11, "ubuntu-latest"),
+                    job(15, "foo-runner")], "2026-01-01T00:00:00Z", "2026-01-02T00:00:00Z")
     assert [j["id"] for j in f] == [1] and [j["id"] for j in d] == [2], (f, d)
     assert d[0]["min"] == 10, d
     assert seconds("2026-01-01T00:00:01Z", "2026-01-01T00:00:00Z") == 0  # never negative
@@ -180,7 +181,7 @@ def test_gh():
 
 
 def test_fetch(job):
-    day = "2026-01-01"
+    day, last = "2026-01-01", "2026-01-02"
     too_many, asked = False, set()
 
     def fake(*args):
@@ -196,7 +197,7 @@ def test_fetch(job):
         created = url.split("created=")[1].split("&")[0]
         if url.startswith("repos/o/small/"):
             total, runs = 1, [1]
-        elif created == f"{day}..{day}":
+        elif created == f"{day}..{last}":
             total, runs = 1001, []
         else:
             asked.add(created)
@@ -210,14 +211,14 @@ def test_fetch(job):
     try:
         with tempfile.TemporaryDirectory() as tmp, contextlib.redirect_stderr(io.StringIO()):
             out = os.path.join(tmp, "jobs.jsonl")
-            fetch("o", day, day, out)
+            fetch("o", day, last, out)
             with open(out) as fh:
                 got = sorted(json.loads(line)["id"] for line in fh)
             assert got == [*range(1000, 1101), *range(2000, 2101)], got
             hours = "00-02 03-05 06-08 09-11 12-14 15-17 18-20 21-23".split()
-            assert asked == {f"{day}T{h[:2]}:00:00Z..{day}T{h[3:]}:59:59Z" for h in hours}, asked
+            assert asked == {f"{d}T{h[:2]}:00:00Z..{d}T{h[3:]}:59:59Z" for d in (day, last) for h in hours}, asked
             too_many = True
-            assert exits(fetch, "o", day, day, out)
+            assert exits(fetch, "o", day, last, out)
     finally:
         gh = real
 
