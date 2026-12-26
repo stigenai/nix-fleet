@@ -148,6 +148,7 @@ func TestDiff(t *testing.T) {
 			{Name: "p3", Up: true, PVID: 3},
 			{Name: "p4", Up: true}, // bond member: no bridge port, so PVID 0
 			{Name: "p6", Up: true, PVID: 3},
+			{Name: "bond1", Up: true}, // declared bond that is not in the bridge
 		},
 		Bonds: []Bond{{"bond1", []string{"p4", "p5"}}},
 	}
@@ -169,6 +170,7 @@ func TestDiff(t *testing.T) {
 				{Name: "p4", PVID: 3},
 				{Name: "p6", PVID: 1},
 				{Name: "p9"},
+				{Name: "bond1", PVID: 1},
 			},
 			Bonds: []Bond{{"bond1", []string{"p4"}}, {"bond2", nil}},
 		}, []string{
@@ -181,6 +183,7 @@ func TestDiff(t *testing.T) {
 			"port p4: pvid 0, want 3",
 			"port p6: pvid 3, want 1",
 			"port p9: not found",
+			"port bond1: pvid 0, want 1",
 			"bond bond1: members [p4 p5], want [p4]",
 			"bond bond2: missing",
 		}},

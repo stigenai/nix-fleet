@@ -155,7 +155,8 @@ func Diff(want Config, got *Switch) []string {
 		}
 	}
 	for _, p := range want.Ports {
-		out = append(out, diffPort(p, got.Ports)...)
+		bond := slices.ContainsFunc(want.Bonds, func(b Bond) bool { return b.Name == p.Name })
+		out = append(out, diffPort(p, got.Ports, bond)...)
 	}
 	for _, b := range want.Bonds {
 		i := slices.IndexFunc(got.Bonds, func(g Bond) bool { return g.Name == b.Name })
@@ -170,7 +171,7 @@ func Diff(want Config, got *Switch) []string {
 	return out
 }
 
-func diffPort(want PortSpec, ports []Port) []string {
+func diffPort(want PortSpec, ports []Port, bond bool) []string {
 	label := want.Name
 	if want.Host != "" {
 		label += " (" + want.Host + ")"
@@ -184,8 +185,9 @@ func diffPort(want PortSpec, ports []Port) []string {
 	if want.Host != "" && !got.Up {
 		out = append(out, fmt.Sprintf("port %s: link down", label))
 	}
-	// Live PVID 0 is a port with no bridge port. It needs no write for the Nix default of 1.
-	if want.PVID != 0 && got.PVID != want.PVID && (got.PVID != 0 || want.PVID != 1) {
+	// Live PVID 0 is a port with no bridge port. It needs no write for the Nix
+	// default of 1, but reconcile adds a declared bond to the bridge.
+	if want.PVID != 0 && got.PVID != want.PVID && (bond || got.PVID != 0 || want.PVID != 1) {
 		out = append(out, fmt.Sprintf("port %s: pvid %d, want %d", label, got.PVID, want.PVID))
 	}
 	if !sameSet(want.Tagged, got.Tagged) {
