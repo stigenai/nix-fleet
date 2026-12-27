@@ -5380,9 +5380,9 @@ Examples:
 
 func pkiInstallTimerCmd() *cobra.Command {
 	var (
-		configFile string
 		pkiDir     string
 		identities []string
+		recipients []string
 		schedule   string
 		unitName   string
 		dryRun     bool
@@ -5403,10 +5403,18 @@ Schedule examples:
   Mon *-*-* 02:00:00 - Every Monday at 2 AM
 
 Examples:
-  nixfleet pki install-timer --config secrets/pki.yaml
-  nixfleet pki install-timer --schedule weekly
-  nixfleet pki install-timer --dry-run  # Preview without installing`,
+  nixfleet pki install-timer --recipient <age-public-key> --schedule weekly
+  nixfleet pki install-timer --recipient <age-public-key> --dry-run`,
 		RunE: func(cmd *cobra.Command, args []string) error {
+			if len(recipients) == 0 {
+				return fmt.Errorf("at least one --recipient is required")
+			}
+			publicRecipient := regexp.MustCompile(`^age1[a-z0-9]+$`)
+			for _, recipient := range recipients {
+				if !publicRecipient.MatchString(recipient) {
+					return fmt.Errorf("--recipient must be a single age public recipient")
+				}
+			}
 			// Get the absolute path to nixfleet binary
 			nixfleetPath, err := os.Executable()
 			if err != nil {
@@ -5433,17 +5441,8 @@ Examples:
 				absIdentities = append(absIdentities, absID)
 			}
 
-			// Resolve config file path
-			absConfig := ""
-			if configFile != "" {
-				absConfig, err = filepath.Abs(configFile)
-				if err != nil {
-					return fmt.Errorf("resolving config path: %w", err)
-				}
-			}
-
 			// Generate systemd units
-			serviceContent := pki.SystemdService(nixfleetPath, absConfig, absPkiDir, absIdentities)
+			serviceContent := pki.SystemdService(nixfleetPath, absPkiDir, absIdentities, recipients)
 			timerContent := pki.SystemdTimer(schedule)
 
 			servicePath, timerPath := pki.SystemdUnitPaths(unitName)
@@ -5503,9 +5502,9 @@ Examples:
 		},
 	}
 
-	cmd.Flags().StringVarP(&configFile, "config", "c", "", "PKI config file")
 	cmd.Flags().StringVar(&pkiDir, "pki-dir", "secrets/pki", "Directory for PKI files")
 	cmd.Flags().StringSliceVar(&identities, "identity", nil, "Age identity files for decryption")
+	cmd.Flags().StringArrayVarP(&recipients, "recipient", "r", nil, "Age public recipient for encryption (repeat for each recipient)")
 	cmd.Flags().StringVar(&schedule, "schedule", "daily", "Timer schedule (systemd calendar format)")
 	cmd.Flags().StringVar(&unitName, "unit-name", "nixfleet-pki-renew", "Name for systemd units")
 	cmd.Flags().BoolVar(&dryRun, "dry-run", false, "Preview units without installing")

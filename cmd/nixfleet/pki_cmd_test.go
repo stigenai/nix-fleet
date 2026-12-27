@@ -223,6 +223,61 @@ func TestPKIRenewBatch(t *testing.T) {
 	}
 }
 
+func TestPKIInstallTimerRecipients(t *testing.T) {
+	t.Cleanup(func() { rootCmd() })
+	base := []string{"pki", "install-timer", "--dry-run"}
+	for _, args := range [][]string{
+		nil, {"-r", ""}, {"-r", "age1x\nUser=root"}, {"-r", "age1%h"},
+		{"-r", "age1$x"}, {"-r", "age1x age1y"}, {"-r", "AGE-SECRET-KEY-1EXAMPLE"},
+	} {
+		out, err := runCLI(t, append(slices.Clone(base), args...)...)
+		if err == nil || !strings.Contains(err.Error(), "--recipient") || strings.Contains(out, "ExecStart=") {
+			t.Errorf("expected recipient error before output for %q, got %v", args, err)
+		}
+	}
+	for _, flag := range []string{"--config", "-c"} {
+		if out, err := runCLI(t, append(slices.Clone(base), "-r", "age1x", flag, "pki.yaml")...); err == nil || strings.Contains(out, "ExecStart=") {
+			t.Errorf("expected %s to fail before unit generation", flag)
+		}
+	}
+	out, err := runCLI(t, append(slices.Clone(base), "-r", "age1x", "--recipient", "age1y",
+		"--pki-dir", "pki", "--identity", "first", "--identity", "second", "--schedule", "weekly")...)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !strings.Contains(out, "OnCalendar=weekly\n") {
+		t.Fatal("timer did not use the requested schedule")
+	}
+	for _, line := range strings.Split(out, "\n") {
+		if !strings.HasPrefix(line, "ExecStart=") {
+			continue
+		}
+		fields := strings.Fields(strings.TrimPrefix(line, "ExecStart="))
+		if len(fields) < 3 || !filepath.IsAbs(fields[0]) || !slices.Equal(fields[1:3], []string{"pki", "renew"}) {
+			t.Fatalf("invalid ExecStart: %s", line)
+		}
+		renew := pkiRenewCmd()
+		if err := renew.ParseFlags(fields[3:]); err != nil {
+			t.Fatal(err)
+		}
+		flags := renew.Flags()
+		dir, _ := flags.GetString("pki-dir")
+		recipients, _ := flags.GetStringArray("recipient")
+		identities, _ := flags.GetStringSlice("identity")
+		wd, err := os.Getwd()
+		if err != nil {
+			t.Fatal(err)
+		}
+		if dir != filepath.Join(wd, "pki") || flags.NArg() != 0 ||
+			!slices.Equal(recipients, []string{"age1x", "age1y"}) ||
+			!slices.Equal(identities, []string{filepath.Join(wd, "first"), filepath.Join(wd, "second")}) {
+			t.Fatalf("unexpected renew arguments: %s", line)
+		}
+		return
+	}
+	t.Fatal("no ExecStart in service")
+}
+
 func TestPKIIssueRefusesBadConfigValidity(t *testing.T) {
 	issue := func(t *testing.T, validity string) (string, error) {
 		t.Helper()

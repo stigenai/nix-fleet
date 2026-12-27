@@ -168,15 +168,15 @@ type CertIssuer interface {
 }
 
 // SystemdService returns the systemd service unit content
-func SystemdService(nixfleetPath, configFile, pkiDir string, identities []string) string {
+func SystemdService(nixfleetPath, pkiDir string, identities, recipients []string) string {
 	identityArgs := ""
 	for _, id := range identities {
 		identityArgs += fmt.Sprintf(" --identity %s", id)
 	}
 
-	configArg := ""
-	if configFile != "" {
-		configArg = fmt.Sprintf(" --config %s", configFile)
+	recipientArgs := ""
+	for _, recipient := range recipients {
+		recipientArgs += fmt.Sprintf(" --recipient %s", recipient)
 	}
 
 	return fmt.Sprintf(`[Unit]
@@ -197,7 +197,7 @@ ReadWritePaths=%s
 
 [Install]
 WantedBy=multi-user.target
-`, nixfleetPath, pkiDir, identityArgs, configArg, pkiDir)
+`, nixfleetPath, pkiDir, identityArgs, recipientArgs, pkiDir)
 }
 
 // SystemdTimer returns the systemd timer unit content
