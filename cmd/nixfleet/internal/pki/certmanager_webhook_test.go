@@ -24,7 +24,7 @@ func testCA(t *testing.T) *CA {
 	ca, err := InitCA(&CAConfig{
 		CommonName:   "Test Fleet CA",
 		Organization: "Test",
-		Validity:     24 * time.Hour,
+		Validity:     30 * 24 * time.Hour,
 	})
 	if err != nil {
 		t.Fatal(err)
