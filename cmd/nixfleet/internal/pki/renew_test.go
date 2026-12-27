@@ -7,6 +7,8 @@ import (
 	"crypto/x509"
 	"crypto/x509/pkix"
 	"encoding/pem"
+	"errors"
+	"io/fs"
 	"math/big"
 	"os"
 	"path/filepath"
@@ -147,8 +149,13 @@ func TestRenewCertRefusesUnknownLifetime(t *testing.T) {
 					t.Fatal(err)
 				}
 			}
-			if _, err := d.RenewCert(context.Background(), "h1", tc.sans, tc.validity); err == nil {
+			_, err := d.RenewCert(context.Background(), "h1", tc.sans, tc.validity)
+			if err == nil {
 				t.Error("no error")
+			}
+			// The message must name the file problem, not a zero lifetime.
+			if tc.old == nil && !errors.Is(err, fs.ErrNotExist) {
+				t.Errorf("error = %v, want a missing file", err)
 			}
 			got, _ := os.ReadFile(d.store.GetHostCertPath("h1"))
 			if !bytes.Equal(got, tc.old) {
@@ -186,6 +193,15 @@ func TestRenewCertRefusesUntrustedOldCert(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
+	// A real intermediate, and a CA certificate that has the name of the host.
+	ica, err := ca.InitIntermediateCA(nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	named, err := ca.InitIntermediateCA(&IntermediateCAConfig{CommonName: "h1", Validity: long})
+	if err != nil {
+		t.Fatal(err)
+	}
 	for _, tc := range []struct {
 		name       string
 		old, inter []byte
@@ -196,12 +212,17 @@ func TestRenewCertRefusesUntrustedOldCert(t *testing.T) {
 		{"other CA, explicit validity", forged.CertPEM, nil, nil, 240 * time.Hour},
 		{"other CA, caller SANs", forged.CertPEM, nil, []string{"a.example.com"}, 0},
 		{"other intermediate", chained.CertPEM, rogueInter.CertPEM, nil, 0},
-		{"CA certificate", ca.CertPEM, nil, nil, 0},
+		{"other CA, fleet intermediate", forged.CertPEM, ica.CertPEM, nil, 0},
+		{"intermediate not PEM", forged.CertPEM, []byte("x"), nil, 0},
+		{"CA certificate", named.CertPEM, nil, nil, 0},
 		{"certificate of another host", other.CertPEM, nil, nil, 0},
 		{"not PEM, explicit validity", []byte("x"), nil, nil, 240 * time.Hour},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			writeOldCert(t, d, tc.old)
+			if err := os.RemoveAll(d.store.GetIntermediateCertPath()); err != nil {
+				t.Fatal(err)
+			}
 			if tc.inter != nil {
 				if err := os.WriteFile(d.store.GetIntermediateCertPath(), tc.inter, 0644); err != nil {
 					t.Fatal(err)
