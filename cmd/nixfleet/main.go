@@ -4300,6 +4300,13 @@ Examples:
 				if err != nil {
 					return fmt.Errorf("loading config: %w", err)
 				}
+				// --recipient can replace recipients that the config does not have.
+				if len(pkiCfg.Recipients) == 0 {
+					pkiCfg.Recipients = recipients
+				}
+				if err := pkiCfg.Validate(); err != nil {
+					return fmt.Errorf("invalid config: %w", err)
+				}
 
 				// Use config values as defaults (CLI flags override)
 				if pkiDir == "secrets/pki" && pkiCfg.Directory != "" {
