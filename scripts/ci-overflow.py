@@ -143,8 +143,12 @@ def self_test():
                     job(13, "depot-u") | {"workflow_name": "Release"},
                     job(14, "x") | {"labels": []},
                     job(11, "ubuntu-latest"),
-                    job(15, "foo-runner")], "2026-01-01T00:00:00Z", "2026-01-02T00:00:00Z")
-    assert [j["id"] for j in f] == [1] and [j["id"] for j in d] == [2], (f, d)
+                    job(15, "foo-runner"),
+                    job(16, "depot-u-arm"),
+                    job(17, "dgx"),
+                    job(18, "fleet-a", "zero", end="00:00"),  # ended when created: not a copy
+                    job(19, "depot-u", "zero")], "2026-01-01T00:00:00Z", "2026-01-02T00:00:00Z")
+    assert [j["id"] for j in f] == [1, 18] and [j["id"] for j in d] == [2, 19], (f, d)
     assert d[0]["min"] == 10, d
     assert seconds("2026-01-01T00:00:01Z", "2026-01-01T00:00:00Z") == 0  # never negative
 
@@ -153,6 +157,12 @@ def self_test():
         report([job(1, "fleet-a", end="00:30"), job(2, "depot-u", "t (2)")], "2026-01-01", "2026-01-02")
     assert "overflow 25.0%  (10 of 40 eligible min)" in out.getvalue(), out.getvalue()
     assert exits(report, [], "2026-01-01", "2026-01-02")
+
+    out = io.StringIO()  # the only fleet run of this job is before the window
+    early = job(1, "fleet-a", created="2025-12-31T00:00:00Z")
+    with contextlib.redirect_stdout(out):
+        report([early, job(2, "depot-u")], "2026-01-01", "2026-01-02")
+    assert "overflow 100.0%" in out.getvalue(), out.getvalue()
 
     test_gh()
     test_fetch(job)
@@ -176,6 +186,8 @@ def test_gh():
     try:
         with contextlib.redirect_stderr(io.StringIO()):
             assert gh("api") == "out" and waits == [300, 1, 2], waits
+            replies, waits[:] = [(1, "boom")] * 5, []
+            assert exits(gh, "api") and waits == [1, 2, 4, 8, 16], waits
     finally:
         subprocess.run, time.sleep = real_run, real_sleep
 
@@ -186,8 +198,11 @@ def test_fetch(job):
 
     def fake(*args):
         if args[0] == "repo":
+            assert args == ("repo", "list", "o", "--limit", "1000", "--json", "nameWithOwner",
+                            "--jq", ".[].nameWithOwner"), args
             return "o/small\no/big\n"
         url = args[1]
+        assert args[0] == "api" and "&per_page=100&" in url, args
         page = int(url.rsplit("&page=", 1)[1])
         if "/jobs?" in url:  # a full first page, then one job on the second
             assert "filter=all" in url, url  # earlier attempts used runner minutes too
@@ -213,7 +228,10 @@ def test_fetch(job):
             out = os.path.join(tmp, "jobs.jsonl")
             fetch("o", day, last, out)
             with open(out) as fh:
-                got = sorted(json.loads(line)["id"] for line in fh)
+                rows = [json.loads(line) for line in fh]
+            got = sorted(j["id"] for j in rows)
+            assert {j["repo"] for j in rows} == {"o/small", "o/big"}
+            assert len(analyze(rows, day, last)[0]) == 202  # report can read what fetch wrote
             assert got == [*range(1000, 1101), *range(2000, 2101)], got
             hours = "00-02 03-05 06-08 09-11 12-14 15-17 18-20 21-23".split()
             assert asked == {f"{d}T{h[:2]}:00:00Z..{d}T{h[3:]}:59:59Z" for d in (day, last) for h in hours}, asked
