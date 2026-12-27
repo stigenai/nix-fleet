@@ -202,3 +202,20 @@ func TestParseIDs(t *testing.T) {
 		t.Fatal(got)
 	}
 }
+
+func TestPrintable(t *testing.T) {
+	for in, want := range map[string]string{
+		"":                "",
+		`a "b" 'c' \d, e`: `a "b" 'c' \d, e`,
+		"größe":           "größe",
+		"\x1b":            `\x1b`,
+		"\r\n\t":          `\r\n\t`,
+		"\x00\x7f":        `\x00\x7f`,
+		"\u009b\u202e":    `\u009b\u202e`,
+		"a\x9bb":          "a\ufffdb",
+	} {
+		if got := Printable(in); got != want {
+			t.Errorf("Printable(%q) = %q, want %q", in, got, want)
+		}
+	}
+}
