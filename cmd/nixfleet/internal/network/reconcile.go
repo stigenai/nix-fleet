@@ -681,14 +681,18 @@ func (p *planner) bridge() {
 }
 
 // guard refuses each write whose target is protected or names a protected
-// interface. Protected: the management port, each bond that holds it, its
-// members when it is a bond, and each VLAN entry that one of these carries.
+// interface. Protected: the management port, each bond that holds it and all
+// members of that bond, its members when it is a bond, and each VLAN entry that
+// one of these carries.
 func (p *planner) guard() {
 	mgmt := p.cfg.ManagementPort
 	protected := map[string]bool{mgmt: true}
 	for bond, members := range p.members {
 		if slices.Contains(members, mgmt) {
 			protected[bond] = true
+			for _, m := range members {
+				protected[m] = true
+			}
 		}
 	}
 	for _, m := range p.members[mgmt] {
