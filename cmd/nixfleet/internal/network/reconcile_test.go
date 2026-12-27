@@ -921,6 +921,7 @@ func TestReconcileStaleList(t *testing.T) {
 	}{
 		{scenario{name: "slaves gets a member", cfg: bondAdd}, set("/interface/bonding", "*A", "slaves", "sfp5,sfp6,sfp4"), `slaves changed from "sfp5,sfp6" to "sfp5,sfp6,sfp4"`},
 		{scenario{name: "slaves loses a member", cfg: bondAdd}, set("/interface/bonding", "*A", "slaves", "sfp5"), `slaves changed from "sfp5,sfp6" to "sfp5"`},
+		{scenario{name: "slaves swaps a member", cfg: bondAdd}, set("/interface/bonding", "*A", "slaves", "sfp5,sfp4"), `slaves changed from "sfp5,sfp6" to "sfp5,sfp4"`},
 		{scenario{name: "tagged gets a port", cfg: tagAdd}, set("/interface/bridge/vlan", "*V8", "tagged", "bridge,sfp1,sfp4"), `tagged changed from "bridge,sfp1" to "bridge,sfp1,sfp4"`},
 		{scenario{name: "tagged loses a port", cfg: tagAdd}, set("/interface/bridge/vlan", "*V8", "tagged", "sfp1"), `tagged changed from "bridge,sfp1" to "sfp1"`},
 		{scenario{name: "vlan-ids changes", cfg: tagAdd}, set("/interface/bridge/vlan", "*V8", "vlan-ids", "8-9"), `vlan-ids changed from "8" to "8-9"`},
