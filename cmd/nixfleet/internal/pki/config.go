@@ -2,7 +2,9 @@ package pki
 
 import (
 	"fmt"
+	"maps"
 	"os"
+	"slices"
 	"time"
 
 	"gopkg.in/yaml.v3"
@@ -225,6 +227,23 @@ func (c *PKIConfig) Validate() error {
 
 	if _, err := ParseValidityDuration(c.Defaults.Validity); err != nil {
 		return fmt.Errorf("invalid default certificate validity: %w", err)
+	}
+
+	// Sorted, so that the same file always gives the same error.
+	for _, hostname := range slices.Sorted(maps.Keys(c.Hosts)) {
+		host := c.Hosts[hostname]
+		if host == nil {
+			continue
+		}
+		for _, name := range slices.Sorted(maps.Keys(host.Certificates)) {
+			cert := host.Certificates[name]
+			if cert == nil {
+				continue
+			}
+			if _, err := ParseValidityDuration(cert.Validity); err != nil {
+				return fmt.Errorf("invalid validity for certificate %s/%s: %w", hostname, name, err)
+			}
+		}
 	}
 
 	return nil
