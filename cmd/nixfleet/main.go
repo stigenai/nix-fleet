@@ -4372,6 +4372,7 @@ Examples:
 
 			fmt.Printf("Issuing certificates for %d host(s) using %s...\n\n", len(hostnames), signerName)
 
+			failed := 0
 			for _, hostname := range hostnames {
 				// Build request, merging config and CLI flags
 				var req *pki.CertRequest
@@ -4402,11 +4403,13 @@ Examples:
 				cert, err := issuer.IssueCert(req)
 				if err != nil {
 					fmt.Printf("  %s: FAILED - %v\n", hostname, err)
+					failed++
 					continue
 				}
 
 				if err := store.SaveHostCert(cert); err != nil {
 					fmt.Printf("  %s: FAILED to save - %v\n", hostname, err)
+					failed++
 					continue
 				}
 
@@ -4418,6 +4421,9 @@ Examples:
 			}
 
 			fmt.Println()
+			if failed > 0 {
+				return fmt.Errorf("%d of %d certificate(s) failed to issue", failed, len(hostnames))
+			}
 			fmt.Println("Certificates issued. Deploy with: nixfleet apply")
 
 			return nil
