@@ -112,3 +112,39 @@ func TestPKIServeRefusesZeroMaxValidity(t *testing.T) {
 		t.Errorf("error = %v, want invalid --max-validity", err)
 	}
 }
+
+// systemd runs the ExecStart line that install-timer writes, so pki renew must
+// accept its arguments.
+func TestPKIInstallTimerExecStartParses(t *testing.T) {
+	t.Cleanup(func() { rootCmd() })
+	out, err := runCLI(t, "pki", "install-timer", "--dry-run", "--pki-dir", "/p", "--identity", "/a", "--identity", "/b")
+	if err != nil {
+		t.Fatalf("%v\n%s", err, out)
+	}
+	_, rest, _ := strings.Cut(out, "\nExecStart=")
+	line, _, _ := strings.Cut(rest, "\n")
+	_, args, ok := strings.Cut(line, " pki renew ")
+	if !ok {
+		t.Fatalf("ExecStart = %q, want a pki renew command", line)
+	}
+	renew := pkiRenewCmd()
+	if err := renew.ParseFlags(strings.Fields(args)); err != nil {
+		t.Fatalf("pki renew refuses %q: %v", args, err)
+	}
+	dir, _ := renew.Flags().GetString("pki-dir")
+	ids, _ := renew.Flags().GetStringSlice("identity")
+	if dir != "/p" || !slices.Equal(ids, []string{"/a", "/b"}) || renew.Flags().NArg() != 0 {
+		t.Errorf("pki-dir = %q, identity = %q, hostnames = %q", dir, ids, renew.Flags().Args())
+	}
+}
+
+// pki renew reads no config file, so install-timer must not accept one.
+func TestPKIInstallTimerRefusesConfig(t *testing.T) {
+	t.Cleanup(func() { rootCmd() })
+	for _, flag := range []string{"--config", "-c"} {
+		out, err := runCLI(t, "pki", "install-timer", "--dry-run", flag, "pki.yaml")
+		if err == nil || !strings.Contains(err.Error(), "unknown") || strings.Contains(out, "ExecStart=") {
+			t.Errorf("%s: error = %v, want an unknown flag and no unit\n%s", flag, err, out)
+		}
+	}
+}
