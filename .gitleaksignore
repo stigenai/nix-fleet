@@ -1,0 +1,17 @@
+# Old findings in the public history. The owner checked each one: the
+# credentials are rotated or dead, and two are secret names, not secrets.
+# Add only a full fingerprint, and only after a person checks the finding.
+608cdec556c8e2eb323f5acffab81a07bc6a4b7d:docs/llm-proxy-usage.md:curl-auth-header:55
+608cdec556c8e2eb323f5acffab81a07bc6a4b7d:docs/llm-proxy-usage.md:curl-auth-header:61
+608cdec556c8e2eb323f5acffab81a07bc6a4b7d:docs/llm-proxy-usage.md:generic-api-key:76
+608cdec556c8e2eb323f5acffab81a07bc6a4b7d:docs/llm-proxy-usage.md:generic-api-key:91
+608cdec556c8e2eb323f5acffab81a07bc6a4b7d:docs/llm-proxy-usage.md:curl-auth-header:113
+608cdec556c8e2eb323f5acffab81a07bc6a4b7d:docs/llm-proxy-usage.md:curl-auth-header:125
+fe4929e86373a7c5191d0f891d371748cffa107d:FLEET.md:generic-api-key:49
+fe4929e86373a7c5191d0f891d371748cffa107d:FLEET.md:curl-auth-header:81
+fe4929e86373a7c5191d0f891d371748cffa107d:hosts/gtr-153.nix:generic-api-key:50
+fe4929e86373a7c5191d0f891d371748cffa107d:hosts/gtr-153.nix:generic-api-key:108
+fe4929e86373a7c5191d0f891d371748cffa107d:hosts/gtr-services/gtr-153/judge0.txt:generic-api-key:36
+fe4929e86373a7c5191d0f891d371748cffa107d:hosts/gtr-services/gtr-153/judge0.txt:generic-api-key:50
+1b9786a4331a3641215e459084d42fad52ff902b:docs/cert-manager-integration.md:generic-api-key:408
+1b9786a4331a3641215e459084d42fad52ff902b:docs/cert-manager-integration.md:generic-api-key:412

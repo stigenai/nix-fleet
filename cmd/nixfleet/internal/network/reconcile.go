@@ -5,6 +5,7 @@ import (
 	"fmt"
 	"maps"
 	"net/http"
+	"path"
 	"regexp"
 	"slices"
 	"strconv"
@@ -28,6 +29,7 @@ type Change struct {
 	body         map[string]string
 	refs         []string // interfaces that the write changes or names
 	vlans        []int    // IDs of the VLAN entry that the write changes
+	was          rosRow   // values of the object that must not change before the write
 }
 
 // Reconciler writes the declared state to a RouterOS switch. It never removes
@@ -218,6 +220,9 @@ func (r *Reconciler) Apply(ctx context.Context, p Plan) (done []string, err erro
 		return nil, fmt.Errorf("%d refused item(s): nothing changed", len(p.Refused))
 	}
 	for _, c := range p.Changes {
+		if err := r.unchanged(ctx, c); err != nil {
+			return done, fmt.Errorf("%s: %w", c.Desc, err)
+		}
 		if err := r.ros.do(ctx, c.method, c.path, c.body, nil); err != nil {
 			return done, fmt.Errorf("%s: %w", c.Desc, err)
 		}
@@ -242,6 +247,31 @@ func (r *Reconciler) Apply(ctx context.Context, p Plan) (done []string, err erro
 		return done, fmt.Errorf("the switch did not converge: %s", strings.Join(left, "; "))
 	}
 	return done, nil
+}
+
+// unchanged reads the object of c again and stops the write if a value in c.was
+// changed. A list write replaces the full list, so a stale one removes entries.
+// ponytail: RouterOS REST has no conditional write, so a change between this
+// read and the write is still lost.
+func (r *Reconciler) unchanged(ctx context.Context, c Change) error {
+	if c.was == nil {
+		return nil
+	}
+	table, id := path.Split(c.path)
+	var rows []rosRow
+	if err := r.ros.get(ctx, strings.TrimSuffix(table, "/"), &rows); err != nil {
+		return err
+	}
+	row := byKey(rows, ".id")[id]
+	if row == nil {
+		return fmt.Errorf("the switch object %s is gone: run reconcile again", id)
+	}
+	for key, was := range c.was {
+		if row[key] != was {
+			return fmt.Errorf("%s changed from %q to %q after the plan: run reconcile again", key, was, row[key])
+		}
+	}
+	return nil
 }
 
 // planner holds the indexes of one plan.
@@ -416,6 +446,7 @@ func (p *planner) bonds() {
 			p.bondW = append(p.bondW, Change{
 				Desc: desc, method: http.MethodPatch, path: "/interface/bonding/" + p.id(live, desc),
 				body: map[string]string{"slaves": strings.Join(all, ",")},
+				was:  rosRow{"slaves": live["slaves"]},
 				refs: append([]string{b.Name}, all...),
 			})
 		}
@@ -632,6 +663,7 @@ func (p *planner) patchEntry(v rosRow, ports []string) {
 	p.vlanW = append(p.vlanW, Change{
 		Desc: desc, method: http.MethodPatch, path: "/interface/bridge/vlan/" + p.id(v, desc),
 		body: map[string]string{"tagged": strings.Join(all, ",")},
+		was:  rosRow{"tagged": v["tagged"], "vlan-ids": v["vlan-ids"]},
 		refs: all, vlans: ids,
 	})
 }
@@ -681,14 +713,18 @@ func (p *planner) bridge() {
 }
 
 // guard refuses each write whose target is protected or names a protected
-// interface. Protected: the management port, each bond that holds it, its
-// members when it is a bond, and each VLAN entry that one of these carries.
+// interface. Protected: the management port, each bond that holds it and all
+// members of that bond, its members when it is a bond, and each VLAN entry that
+// one of these carries.
 func (p *planner) guard() {
 	mgmt := p.cfg.ManagementPort
 	protected := map[string]bool{mgmt: true}
 	for bond, members := range p.members {
 		if slices.Contains(members, mgmt) {
 			protected[bond] = true
+			for _, m := range members {
+				protected[m] = true
+			}
 		}
 	}
 	for _, m := range p.members[mgmt] {

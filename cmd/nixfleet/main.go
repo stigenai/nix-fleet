@@ -4008,7 +4008,7 @@ You can use a config file instead of CLI flags:
 				}
 
 				// Use config values as defaults (CLI flags override)
-				if pkiDir == "secrets/pki" && pkiCfg.Directory != "" {
+				if !cmd.Flags().Changed("pki-dir") && pkiCfg.Directory != "" {
 					pkiDir = pkiCfg.Directory
 				}
 				if len(recipients) == 0 {
@@ -4017,13 +4017,13 @@ You can use a config file instead of CLI flags:
 				if len(identities) == 0 {
 					identities = pkiCfg.Identities
 				}
-				if commonName == "NixFleet Root CA" && pkiCfg.RootCA.CommonName != "" {
+				if !cmd.Flags().Changed("cn") && pkiCfg.RootCA.CommonName != "" {
 					commonName = pkiCfg.RootCA.CommonName
 				}
-				if organization == "NixFleet" && pkiCfg.RootCA.Organization != "" {
+				if !cmd.Flags().Changed("org") && pkiCfg.RootCA.Organization != "" {
 					organization = pkiCfg.RootCA.Organization
 				}
-				if validity == "10y" && pkiCfg.RootCA.Validity != "" {
+				if !cmd.Flags().Changed("validity") && pkiCfg.RootCA.Validity != "" {
 					validity = pkiCfg.RootCA.Validity
 				}
 			}
@@ -4150,7 +4150,7 @@ Examples:
 				}
 
 				// Use config values as defaults (CLI flags override)
-				if pkiDir == "secrets/pki" && pkiCfg.Directory != "" {
+				if !cmd.Flags().Changed("pki-dir") && pkiCfg.Directory != "" {
 					pkiDir = pkiCfg.Directory
 				}
 				if len(recipients) == 0 {
@@ -4159,13 +4159,13 @@ Examples:
 				if len(identities) == 0 {
 					identities = pkiCfg.Identities
 				}
-				if commonName == "NixFleet Intermediate CA" && pkiCfg.IntermediateCA.CommonName != "" {
+				if !cmd.Flags().Changed("cn") && pkiCfg.IntermediateCA.CommonName != "" {
 					commonName = pkiCfg.IntermediateCA.CommonName
 				}
-				if organization == "NixFleet" && pkiCfg.IntermediateCA.Organization != "" {
+				if !cmd.Flags().Changed("org") && pkiCfg.IntermediateCA.Organization != "" {
 					organization = pkiCfg.IntermediateCA.Organization
 				}
-				if validity == "5y" && pkiCfg.IntermediateCA.Validity != "" {
+				if !cmd.Flags().Changed("validity") && pkiCfg.IntermediateCA.Validity != "" {
 					validity = pkiCfg.IntermediateCA.Validity
 				}
 			}
@@ -4274,6 +4274,8 @@ Multiple named certificates per host are supported using --name:
   - Stored at: secrets/pki/hosts/{hostname}/{name}.crt
 
 With a config file, host SANs and certificate settings can be predefined.
+The certificates.host block sets the default certificate. --validity overrides
+each validity in the config.
 
 Examples:
   nixfleet pki issue host-a
@@ -4302,7 +4304,7 @@ Examples:
 				}
 
 				// Use config values as defaults (CLI flags override)
-				if pkiDir == "secrets/pki" && pkiCfg.Directory != "" {
+				if !cmd.Flags().Changed("pki-dir") && pkiCfg.Directory != "" {
 					pkiDir = pkiCfg.Directory
 				}
 				if len(recipients) == 0 {
@@ -4310,9 +4312,6 @@ Examples:
 				}
 				if len(identities) == 0 {
 					identities = pkiCfg.Identities
-				}
-				if validity == "365d" && pkiCfg.Defaults.Validity != "" {
-					validity = pkiCfg.Defaults.Validity
 				}
 			}
 
@@ -4353,6 +4352,7 @@ Examples:
 			}
 
 			// Determine hosts to issue certs for
+			failed := 0
 			var hostnames []string
 			if all {
 				_, hosts, err := loadInventoryAndHosts(ctx)
@@ -4370,8 +4370,8 @@ Examples:
 				return fmt.Errorf("at least one --recipient is required")
 			}
 
-			fmt.Printf("Issuing certificates for %d host(s) using %s...\n\n", len(hostnames), signerName)
-
+			// Build all requests first: a config error must issue nothing.
+			var reqs []*pki.CertRequest
 			for _, hostname := range hostnames {
 				// Build request, merging config and CLI flags
 				var req *pki.CertRequest
@@ -4382,6 +4382,10 @@ Examples:
 					req, err = pkiCfg.GetHostCertRequest(hostname, certName)
 					if err != nil {
 						return fmt.Errorf("certificate config for %s: %w", hostname, err)
+					}
+					// An empty --validity counts as not set.
+					if validity != "" && cmd.Flags().Changed("validity") {
+						req.Validity = validityDuration
 					}
 				}
 
@@ -4398,15 +4402,23 @@ Examples:
 				if len(sans) > 0 {
 					req.SANs = append(req.SANs, sans...)
 				}
+				reqs = append(reqs, req)
+			}
 
+			fmt.Printf("Issuing certificates for %d host(s) using %s...\n\n", len(hostnames), signerName)
+
+			for _, req := range reqs {
+				hostname := req.Hostname
 				cert, err := issuer.IssueCert(req)
 				if err != nil {
 					fmt.Printf("  %s: FAILED - %v\n", hostname, err)
+					failed++
 					continue
 				}
 
 				if err := store.SaveHostCert(cert); err != nil {
 					fmt.Printf("  %s: FAILED to save - %v\n", hostname, err)
+					failed++
 					continue
 				}
 
@@ -4418,6 +4430,9 @@ Examples:
 			}
 
 			fmt.Println()
+			if failed > 0 {
+				return fmt.Errorf("%d of %d certificate(s) failed to issue", failed, len(hostnames))
+			}
 			fmt.Println("Certificates issued. Deploy with: nixfleet apply")
 
 			return nil
@@ -4429,7 +4444,7 @@ Examples:
 	cmd.Flags().StringSliceVarP(&recipients, "recipient", "r", nil, "Age recipients for encrypting host keys")
 	cmd.Flags().StringSliceVar(&identities, "identity", nil, "Age identity files for decryption")
 	cmd.Flags().StringSliceVar(&sans, "san", nil, "Subject Alternative Names (DNS names or IPs)")
-	cmd.Flags().StringVar(&validity, "validity", "365d", "Certificate validity (e.g., 365d, 1y)")
+	cmd.Flags().StringVar(&validity, "validity", "365d", "Certificate validity (e.g., 365d, 1y); overrides the config")
 	cmd.Flags().BoolVar(&all, "all", false, "Issue certificates for all hosts in inventory")
 	cmd.Flags().StringVar(&certName, "name", "", "Certificate name (default: host). Use for multiple certs per host")
 
@@ -4758,7 +4773,11 @@ Examples:
 
 				// Create PKI directory
 				mkdirCmd := fmt.Sprintf("sudo mkdir -p %s && sudo chmod 755 %s", destDir, destDir)
-				if _, err := client.Exec(ctx, mkdirCmd); err != nil {
+				mkdirResult, err := client.Exec(ctx, mkdirCmd)
+				if err == nil && mkdirResult.ExitCode != 0 {
+					err = fmt.Errorf("remote exit status %d", mkdirResult.ExitCode)
+				}
+				if err != nil {
 					fmt.Printf("  Failed to create directory: %v\n", err)
 					failedCount++
 					continue
@@ -4784,7 +4803,11 @@ Examples:
 						updateCmd = ""
 					}
 					if updateCmd != "" {
-						if _, err := client.Exec(ctx, updateCmd); err != nil {
+						trustResult, err := client.Exec(ctx, updateCmd)
+						if err == nil && trustResult.ExitCode != 0 {
+							err = fmt.Errorf("remote exit status %d", trustResult.ExitCode)
+						}
+						if err != nil {
 							fmt.Printf("  Warning: failed to update system trust: %v\n", err)
 						} else {
 							fmt.Printf("  System trust updated\n")
@@ -4798,23 +4821,27 @@ Examples:
 						hostCert, err := store.LoadHostCert(ctx, host.Name)
 						if err != nil {
 							fmt.Printf("  Failed to load host cert: %v\n", err)
-						} else {
-							// Deploy host certificate
-							hostCertDest := destDir + "/host.crt"
-							if err := pki.DeployFileContent(ctx, client, hostCert.CertPEM, hostCertDest, "0644"); err != nil {
-								fmt.Printf("  Failed to deploy host cert: %v\n", err)
-							} else {
-								fmt.Printf("  Host cert: %s\n", hostCertDest)
-							}
-
-							// Deploy host key (restricted permissions)
-							hostKeyDest := destDir + "/host.key"
-							if err := pki.DeployFileContent(ctx, client, hostCert.KeyPEM, hostKeyDest, "0600"); err != nil {
-								fmt.Printf("  Failed to deploy host key: %v\n", err)
-							} else {
-								fmt.Printf("  Host key: %s\n", hostKeyDest)
-							}
+							failedCount++
+							continue
 						}
+
+						// Deploy host certificate
+						hostCertDest := destDir + "/host.crt"
+						if err := pki.DeployFileContent(ctx, client, hostCert.CertPEM, hostCertDest, "0644"); err != nil {
+							fmt.Printf("  Failed to deploy host cert: %v\n", err)
+							failedCount++
+							continue
+						}
+						fmt.Printf("  Host cert: %s\n", hostCertDest)
+
+						// Deploy host key (restricted permissions)
+						hostKeyDest := destDir + "/host.key"
+						if err := pki.DeployFileContent(ctx, client, hostCert.KeyPEM, hostKeyDest, "0600"); err != nil {
+							fmt.Printf("  Failed to deploy host key: %v\n", err)
+							failedCount++
+							continue
+						}
+						fmt.Printf("  Host key: %s\n", hostKeyDest)
 					} else {
 						fmt.Printf("  No host certificate found (run 'nixfleet pki issue %s')\n", host.Name)
 					}
@@ -4825,6 +4852,9 @@ Examples:
 			}
 
 			fmt.Printf("Summary: %d succeeded, %d failed\n", successCount, failedCount)
+			if failedCount > 0 {
+				return fmt.Errorf("%d host(s) failed", failedCount)
+			}
 			return nil
 		},
 	}
