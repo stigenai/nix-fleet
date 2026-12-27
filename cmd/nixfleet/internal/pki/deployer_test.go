@@ -13,6 +13,41 @@ import (
 	"github.com/nixfleet/nixfleet/internal/ssh"
 )
 
+func TestSaveHostCertEncryptionFailure(t *testing.T) {
+	dir := t.TempDir()
+	bin := t.TempDir()
+	t.Setenv("PATH", bin+":"+os.Getenv("PATH"))
+	age := filepath.Join(bin, "age")
+	writeAge := func(script string) {
+		t.Helper()
+		if err := os.WriteFile(age, []byte("#!/bin/sh\nfor last; do :; done\n"+script), 0700); err != nil {
+			t.Fatal(err)
+		}
+	}
+	writeAge("printf encrypted > \"$last\"")
+	store := NewStore(dir, []string{"age1test"}, nil)
+	cert := &IssuedCert{Hostname: "h1", Name: "service", CertPEM: []byte("cert"), ChainPEM: []byte("chain"), KeyPEM: []byte("key")}
+	if err := store.SaveHostCert(cert); err != nil {
+		t.Fatal(err)
+	}
+	writeAge("printf partial > \"$last\" && exit 1")
+	cert.CertPEM, cert.ChainPEM, cert.KeyPEM = []byte("new cert"), []byte("new chain"), []byte("new key")
+	if err := store.SaveHostCert(cert); err == nil {
+		t.Fatal("expected encryption error")
+	}
+	hostDir := filepath.Join(dir, "hosts", "h1")
+	files, err := os.ReadDir(hostDir)
+	if err != nil || len(files) != 3 {
+		t.Fatalf("expected three files: %v, %v", files, err)
+	}
+	for name, want := range map[string]string{"service.crt": "cert", "service.chain.crt": "chain", "service.key.age": "encrypted"} {
+		got, err := os.ReadFile(filepath.Join(hostDir, name))
+		if err != nil || string(got) != want {
+			t.Errorf("%s changed after encryption failed: %v", name, err)
+		}
+	}
+}
+
 type fileExecutor struct {
 	command string
 	input   []byte
