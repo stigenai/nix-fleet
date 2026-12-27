@@ -98,6 +98,7 @@ func checkCert(t *testing.T, crt string, days int) []string {
 func TestPKIIssueRefusesBadConfigValidity(t *testing.T) {
 	const web = "hosts:\n  h1:\n    sans: [h1.example.com]\n    certificates:\n      web:\n        validity: "
 	const host = "hosts:\n  h1:\n    certificates:\n      host:\n        validity: "
+	const defaults = "hosts:\n  h1: {}\ndefaults:\n  validity: "
 
 	for _, tc := range []struct {
 		name, yaml, crt string
@@ -105,6 +106,9 @@ func TestPKIIssueRefusesBadConfigValidity(t *testing.T) {
 	}{
 		{"web", web + "12abcd\n", "web.crt", []string{"--name", "web"}},
 		{"host", host + "12abcd\n", "host.crt", nil},
+		{"host with flag", host + "12abcd\n", "host.crt", []string{"--validity", "30d"}},
+		{"defaults", defaults + "12abcd\n", "host.crt", nil},
+		{"defaults with flag", defaults + "12abcd\n", "host.crt", []string{"--validity", "30d"}},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			dir, err := issueWithConfig(t, tc.yaml, tc.args...)
@@ -125,6 +129,42 @@ func TestPKIIssueRefusesBadConfigValidity(t *testing.T) {
 		}
 		if sans := checkCert(t, filepath.Join(dir, "web.crt"), 30); !slices.Contains(sans, "h1.example.com") {
 			t.Errorf("SANs = %v, want h1.example.com", sans)
+		}
+	})
+}
+
+func TestPKIIssueValidityFlagOverridesConfig(t *testing.T) {
+	const defaults = "defaults:\n  validity: 90d\n"
+	const web = "hosts:\n  h1:\n    certificates:\n      web:\n        validity: 60d\n"
+	const host = "hosts:\n  h1:\n    certificates:\n      host:\n        validity: 45d\n"
+	for _, tc := range []struct {
+		name, yaml, crt string
+		args            []string
+		days            int
+	}{
+		{"defaults", defaults, "host.crt", []string{"--validity", "30d"}, 30},
+		{"flag default", defaults, "host.crt", []string{"--validity", "365d"}, 365},
+		{"web block", web, "web.crt", []string{"--name", "web", "--validity", "30d"}, 30},
+		{"host block", host, "host.crt", []string{"--validity", "30d"}, 30},
+		{"empty flag", defaults, "host.crt", []string{"--validity", ""}, 90},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			dir, err := issueWithConfig(t, tc.yaml, tc.args...)
+			if err != nil {
+				t.Fatal(err)
+			}
+			checkCert(t, filepath.Join(dir, tc.crt), tc.days)
+		})
+	}
+
+	t.Run("bad flag", func(t *testing.T) {
+		dir, err := issueWithConfig(t, defaults, "--validity", "12abcd")
+		if err == nil || !strings.Contains(err.Error(), "12abcd") {
+			t.Errorf("error = %v, want one that names 12abcd", err)
+		}
+		crt := filepath.Join(dir, "host.crt")
+		if _, err := os.Stat(crt); !os.IsNotExist(err) {
+			t.Errorf("stat %s = %v, want no certificate", crt, err)
 		}
 	})
 }
