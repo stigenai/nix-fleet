@@ -2,7 +2,11 @@ package pki
 
 import (
 	"context"
+	"crypto/x509"
+	"encoding/pem"
+	"errors"
 	"fmt"
+	"io/fs"
 	"os"
 	"slices"
 	"time"
@@ -177,7 +181,7 @@ func (d *Deployer) CheckRenewalNeeded(ctx context.Context, daysThreshold int) ([
 }
 
 // RenewCert renews a host certificate. Empty sans or a zero validity keep the
-// value of the old certificate.
+// value of the old certificate, which the fleet CA must have signed.
 func (d *Deployer) RenewCert(ctx context.Context, hostname string, sans []string, validity time.Duration) (*IssuedCert, error) {
 	// Load CA
 	ca, err := d.store.LoadCA(ctx)
@@ -185,20 +189,26 @@ func (d *Deployer) RenewCert(ctx context.Context, hostname string, sans []string
 		return nil, fmt.Errorf("loading CA: %w", err)
 	}
 
-	existingInfo, err := d.store.GetCertInfo(hostname)
-	if len(sans) == 0 && err == nil {
-		sans = existingInfo.SANs
-		// IssueCert adds the host name as the first DNS name. Remove only that
-		// entry, because an equal IP address can follow it.
-		if i := slices.Index(sans, hostname); i >= 0 {
-			sans = slices.Delete(sans, i, i+1)
+	if len(sans) == 0 || validity == 0 {
+		old, err := d.trustedCertInfo(ca, hostname)
+		switch {
+		// With an explicit lifetime, a new host has no value to keep.
+		case errors.Is(err, fs.ErrNotExist) && validity != 0:
+		case err != nil:
+			return nil, fmt.Errorf("reading the old certificate (if it is not correct, use pki issue): %w", err)
+		default:
+			if len(sans) == 0 {
+				sans = old.SANs
+				// IssueCert adds the host name as the first DNS name. Remove only
+				// that entry, because an equal IP address can follow it.
+				if i := slices.Index(sans, hostname); i >= 0 {
+					sans = slices.Delete(sans, i, i+1)
+				}
+			}
+			if validity == 0 {
+				validity = old.NotAfter.Sub(old.NotBefore)
+			}
 		}
-	}
-	if validity == 0 {
-		if err != nil {
-			return nil, fmt.Errorf("reading the old certificate for its lifetime: %w", err)
-		}
-		validity = existingInfo.NotAfter.Sub(existingInfo.NotBefore)
 	}
 	// IssueCert changes 0 to 365 days, so refuse it here.
 	if validity <= 0 {
@@ -223,6 +233,49 @@ func (d *Deployer) RenewCert(ctx context.Context, hostname string, sans []string
 	}
 
 	return cert, nil
+}
+
+// trustedCertInfo reads the old certificate of a host. A writer of the PKI
+// directory can change that file, so the root CA or its intermediate must have
+// signed it. It can be expired.
+func (d *Deployer) trustedCertInfo(ca *CA, hostname string) (*CertInfo, error) {
+	certPEM, err := os.ReadFile(d.store.GetHostCertPath(hostname))
+	if err != nil {
+		return nil, err
+	}
+	cert, err := parseCertPEM(certPEM)
+	if err != nil {
+		return nil, err
+	}
+	// A CA certificate or the certificate of a different host is also signed.
+	if cert.IsCA || cert.Subject.CommonName != hostname {
+		return nil, fmt.Errorf("not a host certificate of %s", hostname)
+	}
+	if cert.CheckSignatureFrom(ca.Certificate) != nil {
+		interPEM, err := os.ReadFile(d.store.GetIntermediateCertPath())
+		if err != nil {
+			return nil, fmt.Errorf("the root CA did not sign it, and no intermediate CA is readable: %v", err)
+		}
+		inter, err := parseCertPEM(interPEM)
+		if err != nil {
+			return nil, fmt.Errorf("intermediate CA: %w", err)
+		}
+		if err := inter.CheckSignatureFrom(ca.Certificate); err != nil {
+			return nil, fmt.Errorf("the root CA did not sign the intermediate CA: %w", err)
+		}
+		if err := cert.CheckSignatureFrom(inter); err != nil {
+			return nil, fmt.Errorf("the fleet CA did not sign it: %w", err)
+		}
+	}
+	return ParseCertInfo(certPEM)
+}
+
+func parseCertPEM(certPEM []byte) (*x509.Certificate, error) {
+	block, _ := pem.Decode(certPEM)
+	if block == nil {
+		return nil, errors.New("failed to decode PEM")
+	}
+	return x509.ParseCertificate(block.Bytes)
 }
 
 // RenewalInfo contains information about a certificate needing renewal
