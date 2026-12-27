@@ -5,6 +5,8 @@
 # Run it on rank 0 as the model user. It is safe to run again: each step keeps
 # finished work. The variables come from the module (/etc/nixfleet/dsv41.env).
 set -euo pipefail
+# The module writes this file on the host, so it is not in the repository.
+# shellcheck source=/dev/null
 source "${DSV41_ENV:-/etc/nixfleet/dsv41.env}"
 export PATH=$HOME/.local/bin:/usr/local/cuda/bin:$PATH
 [[ -d /usr/lib/rust-1.97/bin ]] && export PATH=/usr/lib/rust-1.97/bin:$PATH

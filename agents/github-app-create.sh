@@ -122,7 +122,7 @@ open "$TMPHTML"
 
 # Wait for the callback
 echo "Waiting for GitHub callback (approve in browser)..."
-for i in $(seq 1 120); do
+for _ in $(seq 1 120); do
   if [ -s "$CODE_FILE" ]; then
     break
   fi
@@ -149,9 +149,7 @@ RESULT=$(gh api "app-manifests/$CODE/conversions" --method POST 2>/dev/null)
 APP_ID=$(echo "$RESULT" | jq -r '.id')
 APP_SLUG=$(echo "$RESULT" | jq -r '.slug')
 CLIENT_ID=$(echo "$RESULT" | jq -r '.client_id')
-CLIENT_SECRET=$(echo "$RESULT" | jq -r '.client_secret')
 PEM=$(echo "$RESULT" | jq -r '.pem')
-WEBHOOK_SECRET=$(echo "$RESULT" | jq -r '.webhook_secret')
 
 echo ""
 echo "GitHub App created:"
