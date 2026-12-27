@@ -61,7 +61,8 @@ func TestCommandFlagsParse(t *testing.T) {
 
 // fakeHost is a loopback SSH server that records each command it receives.
 // It returns the inventory file and the record, which the next call empties.
-func fakeHost(t *testing.T) (string, func() []string) {
+// A command that contains a string in fail exits 1.
+func fakeHost(t *testing.T, fail ...string) (string, func() []string) {
 	t.Helper()
 	_, key, err := ed25519.GenerateKey(rand.Reader)
 	if err != nil {
@@ -111,8 +112,13 @@ func fakeHost(t *testing.T) (string, func() []string) {
 					commands = append(commands, command)
 					mu.Unlock()
 					_ = req.Reply(true, nil)
+					_, _ = io.Copy(io.Discard, channel) // the client must finish its stdin
 					_, _ = io.WriteString(channel, fakeReply(command))
-					_, _ = channel.SendRequest("exit-status", false, binary.BigEndian.AppendUint32(nil, 0))
+					var status uint32
+					if slices.ContainsFunc(fail, func(part string) bool { return strings.Contains(command, part) }) {
+						status = 1
+					}
+					_, _ = channel.SendRequest("exit-status", false, binary.BigEndian.AppendUint32(nil, status))
 					return
 				}
 			}()

@@ -124,7 +124,11 @@ release() {
 
 status() {
   local s m n
-  s=$(server) && log "lock holder: $(holder "$s" | grep . || echo none)" || log "no API server answers"
+  if s=$(server); then
+    log "lock holder: $(holder "$s" | grep . || echo none)"
+  else
+    log "no API server answers"
+  fi
   for m in $MEMBERS; do
     n=${m%%=*}
     if healthy "$n"; then log "$n healthy"; else log "$n NOT healthy"; fi

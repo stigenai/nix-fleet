@@ -12,7 +12,11 @@ echo data >"$t/src/etcd-snapshot.db"
 echo ca >"$t/src/pki/ca.key"
 echo sa >"$t/src/pki/sa.key"
 
+# The stub expands the variables when it runs, not this printf.
+# shellcheck disable=SC2016
 printf '#!%s\ntar -czf "${2#--save-path=}/k0s_backup_x.tar.gz" -C %s .\n' "$BASH" "$t/src" >"$t/k0s"
+# The stub expands MOUNT_RC when it runs.
+# shellcheck disable=SC2016
 printf '#!%s\nexit "${MOUNT_RC:-0}"\n' "$BASH" >"$t/mount"
 chmod +x "$t/k0s" "$t/mount"
 export K0S=$t/k0s MOUNT_NFS=$t/mount
