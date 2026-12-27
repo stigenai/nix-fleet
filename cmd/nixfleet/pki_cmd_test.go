@@ -235,6 +235,42 @@ func TestPKIIssueConfigPrecedence(t *testing.T) {
 	})
 }
 
+func TestPKIIssueAllBadConfigIssuesNothing(t *testing.T) {
+	inv := filepath.Join(t.TempDir(), "inventory.yaml")
+	data := "hosts:\n  h1: {addr: 127.0.0.1, base: ubuntu}\n  h2: {addr: 127.0.0.1, base: ubuntu}\ngroups:\n  g: {hosts: [h1, h2]}\n"
+	if err := os.WriteFile(inv, []byte(data), 0600); err != nil {
+		t.Fatal(err)
+	}
+	issueAll := func(t *testing.T, validity string) (string, error) {
+		t.Helper()
+		dir := pkiDir(t)
+		config := pkiConfig(t, "hosts:\n  h2:\n    certificates:\n      host:\n        validity: "+validity+"\n")
+		out, err := runCLI(t, "-i", inv, "-g", "g", "pki", "issue", "--all", "--config", config, "--pki-dir", dir)
+		t.Log(out)
+		return filepath.Join(dir, "hosts"), err
+	}
+
+	t.Run("bad", func(t *testing.T) {
+		hosts, err := issueAll(t, "12abcd")
+		if err == nil || !strings.Contains(err.Error(), "h2") {
+			t.Errorf("error = %v, want one that names h2", err)
+		}
+		crts, globErr := filepath.Glob(filepath.Join(hosts, "*", "*.crt"))
+		if globErr != nil || len(crts) != 0 {
+			t.Errorf("certificates = %v, %v, want none", crts, globErr)
+		}
+	})
+
+	t.Run("good", func(t *testing.T) {
+		hosts, err := issueAll(t, "45d")
+		if err != nil {
+			t.Fatal(err)
+		}
+		checkCert(t, filepath.Join(hosts, "h1", "host.crt"), 90)
+		checkCert(t, filepath.Join(hosts, "h2", "host.crt"), 45)
+	})
+}
+
 func TestPKIIssueNullConfigBlocks(t *testing.T) {
 	for _, tc := range []struct {
 		name, yaml, crt string

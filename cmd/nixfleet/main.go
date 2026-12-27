@@ -4369,8 +4369,8 @@ Examples:
 				return fmt.Errorf("at least one --recipient is required")
 			}
 
-			fmt.Printf("Issuing certificates for %d host(s) using %s...\n\n", len(hostnames), signerName)
-
+			// Build all requests first: a config error must issue nothing.
+			var reqs []*pki.CertRequest
 			for _, hostname := range hostnames {
 				// Build request, merging config and CLI flags
 				var req *pki.CertRequest
@@ -4401,7 +4401,13 @@ Examples:
 				if len(sans) > 0 {
 					req.SANs = append(req.SANs, sans...)
 				}
+				reqs = append(reqs, req)
+			}
 
+			fmt.Printf("Issuing certificates for %d host(s) using %s...\n\n", len(hostnames), signerName)
+
+			for _, req := range reqs {
+				hostname := req.Hostname
 				cert, err := issuer.IssueCert(req)
 				if err != nil {
 					fmt.Printf("  %s: FAILED - %v\n", hostname, err)
