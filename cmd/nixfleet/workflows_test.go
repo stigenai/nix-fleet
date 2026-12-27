@@ -114,7 +114,8 @@ func TestWorkflowGitleaks(t *testing.T) {
 	}
 
 	// Without --diff-merges=remerge, git shows no patch for a merge commit. A
-	// secret added in a conflict resolution then passes.
+	// secret added in a conflict resolution then passes. Gitleaks exits 0 when
+	// git log fails, so the two grep commands read its output.
 	// An exact match rejects if, needs, continue-on-error, env, a shallow
 	// checkout, a changed checksum and a command that hides a failure.
 	want := map[string]any{
@@ -134,7 +135,10 @@ curl -fsSL -o gitleaks.tar.gz https://github.com/gitleaks/gitleaks/releases/down
 echo '551f6fc83ea457d62a0d98237cbad105af8d557003051f41f3e7ca7b3f2470eb  gitleaks.tar.gz' | sha256sum -c
 tar -xzf gitleaks.tar.gz gitleaks
 cd "$GITHUB_WORKSPACE"
-"$RUNNER_TEMP/gitleaks" git --log-opts='--diff-merges=remerge HEAD' --redact .
+"$RUNNER_TEMP/gitleaks" git --log-opts='--diff-merges=remerge HEAD' --redact --no-color . 2>&1 | tee "$RUNNER_TEMP/scan.log"
+# Gitleaks exits 0 when git log fails. Fail on its error or on an empty scan.
+grep -E ' [1-9][0-9]* commits scanned' "$RUNNER_TEMP/scan.log"
+! grep ' ERR ' "$RUNNER_TEMP/scan.log"
 `,
 			},
 		},
