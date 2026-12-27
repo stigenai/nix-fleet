@@ -4274,6 +4274,8 @@ Multiple named certificates per host are supported using --name:
   - Stored at: secrets/pki/hosts/{hostname}/{name}.crt
 
 With a config file, host SANs and certificate settings can be predefined.
+The certificates.host block sets the default certificate. --validity overrides
+each validity in the config.
 
 Examples:
   nixfleet pki issue host-a
@@ -4310,9 +4312,6 @@ Examples:
 				}
 				if len(identities) == 0 {
 					identities = pkiCfg.Identities
-				}
-				if validity == "365d" && pkiCfg.Defaults.Validity != "" {
-					validity = pkiCfg.Defaults.Validity
 				}
 			}
 
@@ -4370,8 +4369,8 @@ Examples:
 				return fmt.Errorf("at least one --recipient is required")
 			}
 
-			fmt.Printf("Issuing certificates for %d host(s) using %s...\n\n", len(hostnames), signerName)
-
+			// Build all requests first: a config error must issue nothing.
+			var reqs []*pki.CertRequest
 			for _, hostname := range hostnames {
 				// Build request, merging config and CLI flags
 				var req *pki.CertRequest
@@ -4382,6 +4381,10 @@ Examples:
 					req, err = pkiCfg.GetHostCertRequest(hostname, certName)
 					if err != nil {
 						return fmt.Errorf("certificate config for %s: %w", hostname, err)
+					}
+					// An empty --validity counts as not set.
+					if validity != "" && cmd.Flags().Changed("validity") {
+						req.Validity = validityDuration
 					}
 				}
 
@@ -4398,7 +4401,13 @@ Examples:
 				if len(sans) > 0 {
 					req.SANs = append(req.SANs, sans...)
 				}
+				reqs = append(reqs, req)
+			}
 
+			fmt.Printf("Issuing certificates for %d host(s) using %s...\n\n", len(hostnames), signerName)
+
+			for _, req := range reqs {
+				hostname := req.Hostname
 				cert, err := issuer.IssueCert(req)
 				if err != nil {
 					fmt.Printf("  %s: FAILED - %v\n", hostname, err)
@@ -4429,7 +4438,7 @@ Examples:
 	cmd.Flags().StringSliceVarP(&recipients, "recipient", "r", nil, "Age recipients for encrypting host keys")
 	cmd.Flags().StringSliceVar(&identities, "identity", nil, "Age identity files for decryption")
 	cmd.Flags().StringSliceVar(&sans, "san", nil, "Subject Alternative Names (DNS names or IPs)")
-	cmd.Flags().StringVar(&validity, "validity", "365d", "Certificate validity (e.g., 365d, 1y)")
+	cmd.Flags().StringVar(&validity, "validity", "365d", "Certificate validity (e.g., 365d, 1y); overrides the config")
 	cmd.Flags().BoolVar(&all, "all", false, "Issue certificates for all hosts in inventory")
 	cmd.Flags().StringVar(&certName, "name", "", "Certificate name (default: host). Use for multiple certs per host")
 
