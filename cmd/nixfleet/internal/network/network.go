@@ -14,6 +14,8 @@ import (
 	"net/http/cookiejar"
 	"os"
 	"slices"
+	"strconv"
+	"strings"
 	"time"
 )
 
@@ -142,6 +144,20 @@ func httpClient(cfg Config) (*http.Client, error) {
 		CheckRedirect: func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse },
 		Transport:     &http.Transport{TLSClientConfig: tlsConfig, Proxy: http.ProxyFromEnvironment},
 	}, nil
+}
+
+// Printable returns s with each non-printable rune as its Go escape. Use it on
+// switch text before the text goes to a terminal.
+func Printable(s string) string {
+	var b strings.Builder
+	for _, r := range s {
+		if strconv.IsPrint(r) {
+			b.WriteRune(r)
+		} else {
+			b.WriteString(strings.Trim(strconv.QuoteRune(r), "'"))
+		}
+	}
+	return b.String()
 }
 
 // Diff lists each way the live switch differs from the declared state.
