@@ -365,7 +365,7 @@ onepassword-connect (onepassword/onepassword-connect:8080)
 
 | Workflow | Trigger | Purpose |
 |----------|---------|---------|
-| `ci.yml` | Push/PR to main | Build, test, lint, nix check |
+| `ci.yml` | Push/PR to main | Build, test, lint, nix check, secret scan |
 | `release.yml` | Tag push (v*) | Build releases, create GitHub release |
 
 ### Required Secrets
