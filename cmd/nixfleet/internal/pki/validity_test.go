@@ -90,6 +90,16 @@ func TestPKIConfigValidateRefusesBadValidity(t *testing.T) {
 		}
 	}
 
+	// A null entry does not hide a bad entry after it.
+	for block, want := range map[string]string{
+		"hosts: {h1: , h2: {certificates: {web: {validity: x}}}}": "h2/web",
+		"hosts: {h1: {certificates: {a: , web: {validity: x}}}}":  "h1/web",
+	} {
+		if err := load(t, block).Validate(); err == nil || !strings.Contains(err.Error(), want) {
+			t.Errorf("%q: error = %v, want one that names %s", block, err, want)
+		}
+	}
+
 	// The error names the first bad entry in sorted order.
 	cfg := load(t, "hosts: {h2: {certificates: {a: {validity: x}}}, h1: {certificates: {web: {validity: x}, db: {validity: x}}}}")
 	for range 20 {
