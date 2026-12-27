@@ -422,7 +422,9 @@ switches only.
 It never removes an object or a value. Set `nixfleet.network.managementPort` to
 the port that carries the API traffic. Reconcile refuses each change to that
 port, and to each bond and VLAN entry that holds it. It also refuses each change
-to the other members of a bond that holds the port. The CLI cannot find a wrong
+to the other members of a bond that holds the port.
+
+The CLI cannot find a wrong
 value, so compare it with the switch first. If one item is refused, reconcile
 writes nothing. There is no automatic undo: run `/export` on the switch before
 the first `--apply`.
