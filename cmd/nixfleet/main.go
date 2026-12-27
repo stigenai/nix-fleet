@@ -4353,6 +4353,7 @@ Examples:
 			}
 
 			// Determine hosts to issue certs for
+			failed := 0
 			var hostnames []string
 			if all {
 				_, hosts, err := loadInventoryAndHosts(ctx)
@@ -4372,7 +4373,6 @@ Examples:
 
 			fmt.Printf("Issuing certificates for %d host(s) using %s...\n\n", len(hostnames), signerName)
 
-			failed := 0
 			for _, hostname := range hostnames {
 				// Build request, merging config and CLI flags
 				var req *pki.CertRequest
