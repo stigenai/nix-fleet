@@ -726,6 +726,10 @@ func (ca *CA) signCSRCert(csr *x509.CertificateRequest, validity time.Duration) 
 	}
 
 	now := time.Now()
+	validity, err = capValidity(ca.Certificate, now, validity)
+	if err != nil {
+		return nil, err
+	}
 	template := &x509.Certificate{
 		SerialNumber: serialNumber,
 		Subject: pkix.Name{

@@ -166,6 +166,20 @@ func LoadCA(certPEM, keyPEM []byte) (*CA, error) {
 	}, nil
 }
 
+// capValidity keeps a certificate from ending after the CA that signs it.
+// A lifetime that is too long ends 24 hours before the CA ends.
+func capValidity(signer *x509.Certificate, now time.Time, validity time.Duration) (time.Duration, error) {
+	if !now.Add(validity).After(signer.NotAfter) {
+		return validity, nil
+	}
+	validity = signer.NotAfter.Sub(now) - 24*time.Hour
+	if validity <= 0 {
+		return 0, fmt.Errorf("CA %q expires too soon (%s) to sign a certificate",
+			signer.Subject.CommonName, signer.NotAfter.UTC().Format(time.RFC3339))
+	}
+	return validity, nil
+}
+
 // InitIntermediateCA creates an intermediate CA signed by the root CA
 func (ca *CA) InitIntermediateCA(cfg *IntermediateCAConfig) (*IntermediateCA, error) {
 	if cfg == nil {
@@ -187,13 +201,9 @@ func (ca *CA) InitIntermediateCA(cfg *IntermediateCAConfig) (*IntermediateCA, er
 
 	now := time.Now()
 
-	// Ensure intermediate doesn't outlive root
-	validity := cfg.Validity
-	if now.Add(validity).After(ca.Certificate.NotAfter) {
-		validity = ca.Certificate.NotAfter.Sub(now) - 24*time.Hour // 1 day buffer
-		if validity <= 0 {
-			return nil, fmt.Errorf("root CA expires too soon to create intermediate")
-		}
+	validity, err := capValidity(ca.Certificate, now, cfg.Validity)
+	if err != nil {
+		return nil, err
 	}
 
 	template := &x509.Certificate{
@@ -369,6 +379,10 @@ func (ca *CA) IssueCert(req *CertRequest) (*IssuedCert, error) {
 	if validity == 0 {
 		validity = 365 * 24 * time.Hour // Default 1 year
 	}
+	validity, err = capValidity(ca.Certificate, now, validity)
+	if err != nil {
+		return nil, err
+	}
 
 	// Parse SANs into DNS names and IP addresses
 	var dnsNames []string
@@ -490,12 +504,9 @@ func (ica *IntermediateCA) IssueCert(req *CertRequest) (*IssuedCert, error) {
 		validity = 365 * 24 * time.Hour // Default 1 year
 	}
 
-	// Ensure cert doesn't outlive intermediate
-	if now.Add(validity).After(ica.Certificate.NotAfter) {
-		validity = ica.Certificate.NotAfter.Sub(now) - 24*time.Hour
-		if validity <= 0 {
-			return nil, fmt.Errorf("intermediate CA expires too soon to issue certificate")
-		}
+	validity, err = capValidity(ica.Certificate, now, validity)
+	if err != nil {
+		return nil, err
 	}
 
 	// Parse SANs into DNS names and IP addresses
