@@ -254,6 +254,7 @@ func (d *Deployer) trustedCertInfo(ca *CA, hostname string) (*CertInfo, error) {
 	if cert.CheckSignatureFrom(ca.Certificate) != nil {
 		interPEM, err := os.ReadFile(d.store.GetIntermediateCertPath())
 		if err != nil {
+			// Use %v: with %w, RenewCert reads this as a missing old certificate.
 			return nil, fmt.Errorf("the root CA did not sign it, and no intermediate CA is readable: %v", err)
 		}
 		inter, err := parseCertPEM(interPEM)
