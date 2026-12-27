@@ -407,6 +407,12 @@ func TestReconcileGuard(t *testing.T) {
 		{scenario: scenario{name: "mtu of a bond that contains the port", sw: bonded,
 			cfg: func(c *Config) { port(c, PortSpec{Name: "bondm", MTU: 9000}) }},
 			refused: []string{"management port guard: port bondm: mtu"}},
+		{scenario: scenario{name: "mtu of another member of a bond that contains the port", sw: bonded,
+			cfg: func(c *Config) { port(c, PortSpec{Name: "sfp3", MTU: 9000}) }},
+			refused: []string{"management port guard: port sfp3: mtu"}},
+		{scenario: scenario{name: "mtu of a member of another bond", sw: bonded,
+			cfg: func(c *Config) { port(c, PortSpec{Name: "sfp5", MTU: 9000}) }},
+			changes: 1},
 		{scenario: scenario{name: "live member that Nix does not declare", sw: bonded,
 			cfg: func(c *Config) {
 				c.Bonds = append(c.Bonds, Bond{"bondm", []string{"sfp3"}})
@@ -897,6 +903,62 @@ func TestReconcileApply(t *testing.T) {
 		done, err := apply(t, r)
 		if err == nil || len(done) != 0 || len(f.writes) != 0 {
 			t.Fatalf("done %q, writes %q, err %v", done, f.writes, err)
+		}
+	})
+}
+
+// Another administrator changes a list between the plan and its write.
+func TestReconcileStaleList(t *testing.T) {
+	bondAdd := func(c *Config) { c.Bonds[0].Members = []string{"sfp5", "sfp6", "sfp3"} }
+	tagAdd := func(c *Config) { port(c, PortSpec{Name: "sfp2", Tagged: []int{8}}) }
+	set := func(table, id, key, val string) func(f *fakeROS) {
+		return func(f *fakeROS) { f.row(table, ".id", id)[key] = val }
+	}
+	tests := []struct {
+		scenario
+		change func(f *fakeROS)
+		want   string
+	}{
+		{scenario{name: "slaves gets a member", cfg: bondAdd}, set("/interface/bonding", "*A", "slaves", "sfp5,sfp6,sfp4"), `slaves changed from "sfp5,sfp6" to "sfp5,sfp6,sfp4"`},
+		{scenario{name: "slaves loses a member", cfg: bondAdd}, set("/interface/bonding", "*A", "slaves", "sfp5"), `slaves changed from "sfp5,sfp6" to "sfp5"`},
+		{scenario{name: "tagged gets a port", cfg: tagAdd}, set("/interface/bridge/vlan", "*V8", "tagged", "bridge,sfp1,sfp4"), `tagged changed from "bridge,sfp1" to "bridge,sfp1,sfp4"`},
+		{scenario{name: "tagged loses a port", cfg: tagAdd}, set("/interface/bridge/vlan", "*V8", "tagged", "sfp1"), `tagged changed from "bridge,sfp1" to "sfp1"`},
+		{scenario{name: "vlan-ids changes", cfg: tagAdd}, set("/interface/bridge/vlan", "*V8", "vlan-ids", "8-9"), `vlan-ids changed from "8" to "8-9"`},
+		{scenario{name: "the object is gone", cfg: bondAdd}, func(f *fakeROS) { f.tables["/rest/interface/bonding"] = []row{} }, "the switch object *A is gone"},
+		{scenario{name: "the second read fails", cfg: bondAdd}, func(f *fakeROS) { f.noRead = "/rest/interface/bonding" }, "HTTP 500"},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			f, r := tt.start(t)
+			p, err := r.Plan(context.Background())
+			if err != nil {
+				t.Fatal(err)
+			}
+			tt.change(f)
+			want := fmt.Sprint(f.tables)
+			done, err := r.Apply(context.Background(), p)
+			if err == nil || !strings.Contains(err.Error(), tt.want) || !strings.Contains(err.Error(), p.Changes[0].Desc) {
+				t.Fatalf("err %v, want %q", err, tt.want)
+			}
+			if len(done) != 0 || len(f.writes) != 0 || fmt.Sprint(f.tables) != want {
+				t.Fatalf("done %q, writes %q", done, f.writes)
+			}
+		})
+	}
+
+	t.Run("a change after an earlier write", func(t *testing.T) {
+		f, r := scenario{cfg: func(c *Config) { bondAdd(c); tagAdd(c) }}.start(t)
+		p, err := r.Plan(context.Background())
+		if err != nil {
+			t.Fatal(err)
+		}
+		f.after = func() { f.row("/interface/bridge/vlan", ".id", "*V8")["tagged"] = "bridge,sfp1,sfp4" }
+		done, err := r.Apply(context.Background(), p)
+		if err == nil || !strings.Contains(err.Error(), "tagged changed") {
+			t.Fatalf("err %v", err)
+		}
+		if len(done) != 1 || len(f.writes) != 1 || !strings.Contains(f.writes[0], "/interface/bonding/") {
+			t.Fatalf("done %q, writes %q", done, f.writes)
 		}
 	})
 }
