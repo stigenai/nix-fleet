@@ -4352,6 +4352,7 @@ Examples:
 			}
 
 			// Determine hosts to issue certs for
+			failed := 0
 			var hostnames []string
 			if all {
 				_, hosts, err := loadInventoryAndHosts(ctx)
@@ -4411,11 +4412,13 @@ Examples:
 				cert, err := issuer.IssueCert(req)
 				if err != nil {
 					fmt.Printf("  %s: FAILED - %v\n", hostname, err)
+					failed++
 					continue
 				}
 
 				if err := store.SaveHostCert(cert); err != nil {
 					fmt.Printf("  %s: FAILED to save - %v\n", hostname, err)
+					failed++
 					continue
 				}
 
@@ -4427,6 +4430,9 @@ Examples:
 			}
 
 			fmt.Println()
+			if failed > 0 {
+				return fmt.Errorf("%d of %d certificate(s) failed to issue", failed, len(hostnames))
+			}
 			fmt.Println("Certificates issued. Deploy with: nixfleet apply")
 
 			return nil
