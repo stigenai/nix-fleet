@@ -1,6 +1,8 @@
 package main
 
 import (
+	"io/fs"
+	"maps"
 	"os"
 	"path/filepath"
 	"slices"
@@ -101,6 +103,173 @@ func TestPKIIssueRefusesBadConfigValidity(t *testing.T) {
 		}
 		if !slices.Contains(info.SANs, "h1.example.com") {
 			t.Errorf("SANs = %v, want h1.example.com", info.SANs)
+		}
+	})
+}
+
+// nestedPKI makes a CA three levels below a new root, so that a path escape
+// stays in the root.
+func nestedPKI(t *testing.T) (root, dir string) {
+	t.Helper()
+	pkiDir(t) // Puts the fake age on PATH.
+	root = t.TempDir()
+	dir = filepath.Join(root, "a", "b", "pki")
+	if out, err := runCLI(t, "pki", "init", "--pki-dir", dir, "--recipient", "age1x"); err != nil {
+		t.Fatalf("%v\n%s", err, out)
+	}
+	return root, dir
+}
+
+func fileTree(t *testing.T, root string) map[string]string {
+	t.Helper()
+	got := map[string]string{}
+	err := filepath.WalkDir(root, func(path string, d fs.DirEntry, err error) error {
+		if err != nil || d.IsDir() {
+			got[path] = ""
+			return err
+		}
+		data, err := os.ReadFile(path)
+		got[path] = string(data)
+		return err
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	return got
+}
+
+func TestPKIIssuePathNames(t *testing.T) {
+	issue := func(dir string, args ...string) []string {
+		return append([]string{"pki", "issue", "--pki-dir", dir, "--recipient", "age1x"}, args...)
+	}
+	inventory := func(t *testing.T, names ...string) string {
+		t.Helper()
+		yaml := "hosts:\n"
+		for _, name := range names {
+			yaml += "  '" + name + "':\n    addr: 127.0.0.1\n    base: ubuntu\n"
+		}
+		yaml += "groups:\n  g:\n    hosts: ['" + strings.Join(names, "', '") + "']\n"
+		path := filepath.Join(t.TempDir(), "inventory.yaml")
+		if err := os.WriteFile(path, []byte(yaml), 0600); err != nil {
+			t.Fatal(err)
+		}
+		return path
+	}
+
+	for _, tc := range []struct {
+		field string
+		args  []string
+		all   []string
+	}{
+		{field: "certificate name", args: []string{"h1", "--name", "../x"}},
+		{field: "certificate name", args: []string{"h1", "--name", ".."}},
+		{field: "host name", args: []string{""}},
+		{field: "host name", args: []string{".."}},
+		{field: "host name", args: []string{"../x"}},
+		{field: "host name", args: []string{"--all"}, all: []string{"h1", "../x"}},
+		{field: "certificate name", args: []string{"--all", "--name", "a/b"}, all: []string{"h1"}},
+	} {
+		t.Run(strings.Join(append(tc.args, tc.all...), " "), func(t *testing.T) {
+			root, dir := nestedPKI(t)
+			args := issue(dir, tc.args...)
+			if tc.all != nil {
+				args = append(args, "-i", inventory(t, tc.all...), "-g", "g")
+			}
+			before := fileTree(t, root)
+			out, err := runCLI(t, args...)
+			if err == nil || !strings.Contains(err.Error(), "invalid "+tc.field) {
+				t.Errorf("error = %v, want invalid %s\n%s", err, tc.field, out)
+			}
+			if after := fileTree(t, root); !maps.Equal(before, after) {
+				t.Errorf("files changed: %v", slices.Sorted(maps.Keys(after)))
+			}
+		})
+	}
+
+	t.Run("good", func(t *testing.T) {
+		_, dir := nestedPKI(t)
+		for _, args := range [][]string{
+			{"h1"},
+			{"h2", "--name="},
+			{"h3", "--name", "web"},
+			{"--all", "-i", inventory(t, "h4", "h5"), "-g", "g"},
+		} {
+			if out, err := runCLI(t, issue(dir, args...)...); err != nil {
+				t.Fatalf("%v: %v\n%s", args, err, out)
+			}
+		}
+		for _, file := range []string{"h1/host", "h2/host", "h3/web", "h4/host", "h5/host"} {
+			for _, suffix := range []string{".crt", ".key.age"} {
+				if _, err := os.Stat(filepath.Join(dir, "hosts", file+suffix)); err != nil {
+					t.Error(err)
+				}
+			}
+		}
+	})
+}
+
+func TestPKIRenewRevokePathNames(t *testing.T) {
+	// fixture has a certificate for h1, and copies of it where the unchecked
+	// joins of "" and ".." go.
+	fixture := func(t *testing.T) (root, dir string) {
+		t.Helper()
+		root, dir = nestedPKI(t)
+		if out, err := runCLI(t, "pki", "issue", "h1", "--pki-dir", dir, "--recipient", "age1x"); err != nil {
+			t.Fatalf("%v\n%s", err, out)
+		}
+		for _, suffix := range []string{".crt", ".key.age"} {
+			data, err := os.ReadFile(filepath.Join(dir, "hosts", "h1", "host"+suffix))
+			if err != nil {
+				t.Fatal(err)
+			}
+			for _, to := range []string{dir, filepath.Join(dir, "hosts")} {
+				if err := os.WriteFile(filepath.Join(to, "host"+suffix), data, 0600); err != nil {
+					t.Fatal(err)
+				}
+			}
+		}
+		return root, dir
+	}
+
+	for _, args := range [][]string{
+		{"renew", "h1", ".."},
+		{"renew", "--force", "h1", ".."},
+		{"renew", ""},
+		{"renew", "--force", "../x"},
+		{"revoke", ".."},
+		{"revoke", "--force", ".."},
+		{"revoke", ""},
+		{"revoke", "--force", ""},
+	} {
+		t.Run(strings.Join(args, " "), func(t *testing.T) {
+			root, dir := fixture(t)
+			before := fileTree(t, root)
+			out, err := runCLI(t, append(append([]string{"pki"}, args...), "--pki-dir", dir)...)
+			if err == nil || !strings.Contains(err.Error(), "invalid host name") {
+				t.Errorf("error = %v, want invalid host name", err)
+			}
+			if strings.Contains(out, "Renewing") || strings.Contains(out, "Type 'yes'") {
+				t.Errorf("output = %q, want no renewal and no prompt", out)
+			}
+			if after := fileTree(t, root); !maps.Equal(before, after) {
+				t.Errorf("files changed: %v", slices.Sorted(maps.Keys(after)))
+			}
+		})
+	}
+
+	t.Run("good", func(t *testing.T) {
+		_, dir := fixture(t)
+		out, err := runCLI(t, "pki", "renew", "h1", "--pki-dir", dir)
+		if err != nil || !strings.Contains(out, "h1: skipping") {
+			t.Errorf("renew = %q, %v, want a skip", out, err)
+		}
+		if out, err := runCLI(t, "pki", "revoke", "--force", "h1", "--pki-dir", dir); err != nil {
+			t.Fatalf("%v\n%s", err, out)
+		}
+		for _, suffix := range []string{".crt", ".key.age"} {
+			if _, err := os.Stat(filepath.Join(dir, "hosts", "h1", "host"+suffix)); !os.IsNotExist(err) {
+				t.Errorf("stat h1/host%s = %v, want not exist", suffix, err)
+			}
 		}
 	})
 }
