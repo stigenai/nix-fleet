@@ -9,6 +9,7 @@ import (
 	"net"
 	"net/http"
 	"net/http/httptest"
+	"net/url"
 	"os"
 	"path/filepath"
 	"slices"
@@ -164,6 +165,121 @@ func TestSynologyReconcileDryRun(t *testing.T) {
 			}
 			if got := strings.Contains(out.String(), hint); got != tt.hint {
 				t.Fatalf("hint = %v, want %v:\n%s", got, tt.hint, out.String())
+			}
+		})
+	}
+}
+
+func TestSynologyGetReadOnly(t *testing.T) {
+	// Each entry is the list of "method" values of one request. FormValue would hide a second value.
+	var requests [][]string
+	var query url.Values
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		q := r.URL.Query()
+		requests = append(requests, q["method"])
+		if q.Get("api") == "SYNO.T" {
+			query = q
+		}
+		_, _ = io.WriteString(w, `{"success":true,"data":{"sid":"test-session"}}`)
+	}))
+	defer srv.Close()
+	host, portText, _ := net.SplitHostPort(srv.Listener.Addr().String())
+	port, _ := strconv.Atoi(portText)
+	raw, err := json.Marshal(synology.Config{Enable: true, Host: host, Port: port})
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	dir := t.TempDir()
+	marker := filepath.Join(dir, "started")
+	// The CLI evaluates only this fixture and calls no Nix or fleet endpoint.
+	script := "#!/bin/sh\necho nix >>\"$DSM_TEST_MARKER\"\nprintf '%s\\n' \"$DSM_TEST_CONFIG\"\n"
+	if err := os.WriteFile(filepath.Join(dir, "nix"), []byte(script), 0700); err != nil {
+		t.Fatal(err)
+	}
+	t.Setenv("PATH", dir+string(os.PathListSeparator)+os.Getenv("PATH"))
+	t.Setenv("DSM_TEST_CONFIG", string(raw))
+	t.Setenv("DSM_TEST_MARKER", marker)
+	// rootCmd() resets the global flags that a run leaves set.
+	t.Cleanup(func() { rootCmd() })
+
+	run := func(args ...string) error {
+		requests, query = nil, nil
+		if err := os.WriteFile(marker, nil, 0600); err != nil {
+			t.Fatal(err)
+		}
+		_, err := runCLI(t, append([]string{"-f", dir, "synology", "get", "nas", "SYNO.T",
+			"--password-command", `echo password >>"$DSM_TEST_MARKER"; echo test-password`}, args...)...)
+		return err
+	}
+	denied := func(t *testing.T, want string, args ...string) {
+		t.Helper()
+		err := run(args...)
+		if err == nil || !strings.Contains(err.Error(), want) {
+			t.Errorf("error = %v, want it to contain %q", err, want)
+		}
+		if err != nil && strings.Contains(err.Error(), "zqsecret") {
+			t.Errorf("error contains a --param value: %v", err)
+		}
+		started, readErr := os.ReadFile(marker)
+		if readErr != nil {
+			t.Fatal(readErr)
+		}
+		if len(started) != 0 || len(requests) != 0 {
+			t.Errorf("downstream calls: started %q, requests %q", started, requests)
+		}
+	}
+
+	for _, method := range []string{"set", "delete", "GET", "", "getset", "get&method=set"} {
+		t.Run("method "+method, func(t *testing.T) {
+			denied(t, "allowed: get, list, load", method)
+		})
+	}
+
+	for _, params := range [][]string{
+		{"method=set"}, {"METHOD=set"}, {"api=X"}, {"version=2"}, {"_sid=x"},
+		{"method[]=set"}, {" method=set"}, {"method\n=set"}, {"=x"},
+		{"limit=5", "method=set"}, {"method=zqsecret"}, {"a b=zqsecret"},
+	} {
+		t.Run("param "+strings.Join(params, " "), func(t *testing.T) {
+			var args []string
+			for _, p := range params {
+				args = append(args, "--param", p)
+			}
+			key, _, _ := strings.Cut(params[len(params)-1], "=")
+			denied(t, "--param key "+strconv.Quote(key), args...)
+		})
+	}
+
+	extra := []string{"list", "--param", `additional=["vol_path"]`, "--param", "methodology=x", "--param", "limit=5"}
+	for _, tt := range []struct {
+		name    string
+		args    []string
+		method  string
+		version string
+		params  map[string]string
+	}{
+		{"default", nil, "get", "1", nil},
+		{"get", []string{"get"}, "get", "1", nil},
+		{"list", extra, "list", "1", map[string]string{"additional": `["vol_path"]`, "methodology": "x", "limit": "5"}},
+		{"load", []string{"load"}, "load", "1", nil},
+		{"version flag", []string{"get", "--version", "2"}, "get", "2", nil},
+	} {
+		t.Run("read "+tt.name, func(t *testing.T) {
+			if err := run(tt.args...); err != nil {
+				t.Fatal(err)
+			}
+			want := [][]string{{"login"}, {tt.method}, {"logout"}}
+			if !slices.EqualFunc(requests, want, slices.Equal[[]string]) {
+				t.Fatalf("requests = %q, want %q", requests, want)
+			}
+			if got := query["version"]; !slices.Equal(got, []string{tt.version}) {
+				t.Fatalf("version = %q, want %q", got, tt.version)
+			}
+			for k, v := range tt.params {
+				if got := query[k]; !slices.Equal(got, []string{v}) {
+					t.Fatalf("param %s = %q, want %q", k, got, v)
+				}
 			}
 		})
 	}

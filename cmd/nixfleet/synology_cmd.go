@@ -6,6 +6,8 @@ import (
 	"fmt"
 	"os"
 	"os/exec"
+	"regexp"
+	"slices"
 	"strings"
 
 	"github.com/nixfleet/nixfleet/internal/nix"
@@ -48,6 +50,12 @@ Examples:
 	return cmd
 }
 
+var (
+	// ponytail: get refuses other DSM read names (query, info). Add one when a person needs it.
+	synologyReadMethods = []string{"get", "list", "load"}
+	synologyParamKey    = regexp.MustCompile(`^[A-Za-z][A-Za-z0-9_]*$`)
+)
+
 // synologyGetCmd is a generic DSM API reader — useful for discovering the shape
 // of any setting before declaring it under nixfleet.synology.settings.
 func synologyGetCmd() *cobra.Command {
@@ -56,7 +64,13 @@ func synologyGetCmd() *cobra.Command {
 	cmd := &cobra.Command{
 		Use:   "get <host> <api> [method]",
 		Short: "Read any DSM API (e.g. SYNO.Core.FileServ.NFS get)",
-		Long: `Generic DSM API read. Examples:
+		Long: `Generic DSM API read.
+
+The method must be get (default), list or load. To change a setting, use
+'synology reconcile'. A --param key starts with a letter and contains only
+letters, digits and _. The keys api, method and version are reserved.
+
+Examples:
   nixfleet synology get znas SYNO.Core.FileServ.NFS get
   nixfleet synology get znas SYNO.Core.Network get --version 2
   nixfleet synology get znas SYNO.Core.Share list --param 'additional=["vol_path"]'`,
@@ -68,11 +82,20 @@ func synologyGetCmd() *cobra.Command {
 			if len(args) == 3 {
 				method = args[2]
 			}
+			if !slices.Contains(synologyReadMethods, method) {
+				return fmt.Errorf("method %q is not a read (allowed: %s); use synology reconcile to write",
+					method, strings.Join(synologyReadMethods, ", "))
+			}
 			pm := map[string]string{}
 			for _, kv := range params {
 				k, v, ok := strings.Cut(kv, "=")
 				if !ok {
 					return fmt.Errorf("bad --param %q (want key=value)", kv)
+				}
+				// client.get appends params, so a reserved key would add a second value.
+				if !synologyParamKey.MatchString(k) || slices.ContainsFunc([]string{"api", "method", "version"},
+					func(r string) bool { return strings.EqualFold(r, k) }) {
+					return fmt.Errorf("--param key %q is not allowed", k)
 				}
 				pm[k] = v
 			}
