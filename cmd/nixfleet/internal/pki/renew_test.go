@@ -8,11 +8,13 @@ import (
 	"crypto/x509/pkix"
 	"encoding/pem"
 	"errors"
+	"fmt"
 	"io/fs"
 	"math/big"
 	"os"
 	"path/filepath"
 	"slices"
+	"strings"
 	"testing"
 	"time"
 )
@@ -228,8 +230,13 @@ func TestRenewCertRefusesUntrustedOldCert(t *testing.T) {
 					t.Fatal(err)
 				}
 			}
-			if _, err := d.RenewCert(context.Background(), "h1", tc.sans, tc.validity); err == nil {
+			_, err := d.RenewCert(context.Background(), "h1", tc.sans, tc.validity)
+			if err == nil {
 				t.Error("no error")
+			}
+			// The message must not name an intermediate file that does not exist.
+			if tc.name == "other CA" && !strings.Contains(fmt.Sprint(err), "no intermediate CA is readable") {
+				t.Errorf("error = %v, want no readable intermediate CA", err)
 			}
 			got, err := os.ReadFile(d.store.GetHostCertPath("h1"))
 			if err != nil || !bytes.Equal(got, tc.old) {
