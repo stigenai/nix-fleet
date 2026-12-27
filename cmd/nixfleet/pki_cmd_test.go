@@ -59,6 +59,19 @@ func pkiDir(t *testing.T) string {
 	return dir
 }
 
+func TestPKIRenewFailure(t *testing.T) {
+	dir := pkiDir(t)
+	for _, args := range [][]string{
+		nil,
+		{"--identity", "identity"},
+		{"--recipient", "age1x", "-r", " "},
+	} {
+		if _, err := runCLI(t, append([]string{"pki", "renew", "--pki-dir", dir}, args...)...); err == nil || !strings.Contains(err.Error(), "recipient") {
+			t.Errorf("expected recipient error, got %v", err)
+		}
+	}
+}
+
 func TestPKIIssueRefusesBadConfigValidity(t *testing.T) {
 	issue := func(t *testing.T, validity string) (string, error) {
 		t.Helper()
