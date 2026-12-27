@@ -187,24 +187,38 @@ func (s *Store) SaveHostCert(cert *IssuedCert) error {
 		return fmt.Errorf("creating host directory: %w", err)
 	}
 
-	// Save certificate (public)
-	certPath := filepath.Join(hostDir, certName+".crt")
-	if err := os.WriteFile(certPath, cert.CertPEM, 0644); err != nil {
-		return fmt.Errorf("writing host certificate: %w", err)
+	stage, err := os.MkdirTemp(hostDir, ".pki-")
+	if err != nil {
+		return fmt.Errorf("create host staging directory: %w", err)
 	}
+	defer func() { _ = os.RemoveAll(stage) }()
 
-	// Save chain if present (cert + intermediate + root)
-	if len(cert.ChainPEM) > 0 {
-		chainPath := filepath.Join(hostDir, certName+".chain.crt")
-		if err := os.WriteFile(chainPath, cert.ChainPEM, 0644); err != nil {
-			return fmt.Errorf("writing certificate chain: %w", err)
-		}
-	}
-
-	// Encrypt and save private key
-	keyPath := filepath.Join(hostDir, certName+".key.age")
+	keyName := certName + ".key.age"
+	keyPath := filepath.Join(stage, keyName)
 	if err := s.encryptAndSave(cert.KeyPEM, keyPath); err != nil {
 		return fmt.Errorf("encrypting host private key: %w", err)
+	}
+	if err := os.Chmod(keyPath, 0600); err != nil {
+		return fmt.Errorf("set host key permissions: %w", err)
+	}
+
+	files := []string{keyName, certName + ".crt"}
+	if err := os.WriteFile(filepath.Join(stage, files[1]), cert.CertPEM, 0644); err != nil {
+		return fmt.Errorf("write staged host certificate: %w", err)
+	}
+	if len(cert.ChainPEM) > 0 {
+		chainName := certName + ".chain.crt"
+		if err := os.WriteFile(filepath.Join(stage, chainName), cert.ChainPEM, 0644); err != nil {
+			return fmt.Errorf("write staged certificate chain: %w", err)
+		}
+		files = append(files, chainName)
+	}
+
+	// ponytail: Each rename is atomic. Use a generation directory for a group commit.
+	for _, name := range files {
+		if err := os.Rename(filepath.Join(stage, name), filepath.Join(hostDir, name)); err != nil {
+			return fmt.Errorf("publish host file %s: %w", name, err)
+		}
 	}
 
 	return nil
