@@ -63,7 +63,7 @@ func (e *Evaluator) EvalHost(ctx context.Context, hostName string, base string) 
 	// Evaluate to get the derivation path
 	flakeRef := fmt.Sprintf("%s#%s", e.flakePath, attr)
 
-	cmd := exec.CommandContext(ctx, e.nixBin, "eval", "--raw", flakeRef)
+	cmd := exec.CommandContext(ctx, e.nixBin, "eval", "--raw", "--no-write-lock-file", flakeRef)
 	cmd.Dir = e.flakePath
 
 	var stdout, stderr bytes.Buffer
@@ -88,7 +88,7 @@ func (e *Evaluator) EvalHost(ctx context.Context, hostName string, base string) 
 // reconcile a declarative spec rather than building/copying a closure.
 func (e *Evaluator) EvalAttrJSON(ctx context.Context, attr string) ([]byte, error) {
 	flakeRef := fmt.Sprintf("%s#%s", e.flakePath, attr)
-	cmd := exec.CommandContext(ctx, e.nixBin, "eval", "--json", flakeRef)
+	cmd := exec.CommandContext(ctx, e.nixBin, "eval", "--json", "--no-write-lock-file", flakeRef)
 	cmd.Dir = e.flakePath
 
 	var stdout, stderr bytes.Buffer
@@ -166,7 +166,7 @@ func (e *Evaluator) EvalManagedFiles(ctx context.Context, hostName string) (map[
 	attr := fmt.Sprintf("nixfleetConfigurations.%s.config.nixfleet.files", hostName)
 	flakeRef := fmt.Sprintf("%s#%s", e.flakePath, attr)
 
-	cmd := exec.CommandContext(ctx, e.nixBin, "eval", "--json", flakeRef)
+	cmd := exec.CommandContext(ctx, e.nixBin, "eval", "--json", "--no-write-lock-file", flakeRef)
 	cmd.Dir = e.flakePath
 
 	var stdout, stderr bytes.Buffer
