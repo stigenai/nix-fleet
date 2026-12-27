@@ -2541,7 +2541,7 @@ Use this after:
   - Changing which secrets a host can access
 
 Example:
-  nixfleet secrets rekey -c secrets/secrets.nix -i ~/.config/age/admin-key.txt`,
+  nixfleet secrets rekey -c secrets/secrets.nix --identity ~/.config/age/admin-key.txt`,
 		RunE: func(cmd *cobra.Command, args []string) error {
 			ctx := cmd.Context()
 
@@ -2553,7 +2553,7 @@ Example:
 
 			// Check identity exists
 			if _, err := os.Stat(identityPath); os.IsNotExist(err) {
-				return fmt.Errorf("identity file not found: %s\nUse -i to specify your age identity file", identityPath)
+				return fmt.Errorf("identity file not found: %s\nUse --identity to specify your age identity file", identityPath)
 			}
 
 			// Parse secrets.nix
