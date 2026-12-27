@@ -4008,7 +4008,7 @@ You can use a config file instead of CLI flags:
 				}
 
 				// Use config values as defaults (CLI flags override)
-				if pkiDir == "secrets/pki" && pkiCfg.Directory != "" {
+				if !cmd.Flags().Changed("pki-dir") && pkiCfg.Directory != "" {
 					pkiDir = pkiCfg.Directory
 				}
 				if len(recipients) == 0 {
@@ -4017,10 +4017,10 @@ You can use a config file instead of CLI flags:
 				if len(identities) == 0 {
 					identities = pkiCfg.Identities
 				}
-				if commonName == "NixFleet Root CA" && pkiCfg.RootCA.CommonName != "" {
+				if !cmd.Flags().Changed("cn") && pkiCfg.RootCA.CommonName != "" {
 					commonName = pkiCfg.RootCA.CommonName
 				}
-				if organization == "NixFleet" && pkiCfg.RootCA.Organization != "" {
+				if !cmd.Flags().Changed("org") && pkiCfg.RootCA.Organization != "" {
 					organization = pkiCfg.RootCA.Organization
 				}
 				if !cmd.Flags().Changed("validity") && pkiCfg.RootCA.Validity != "" {
@@ -4150,7 +4150,7 @@ Examples:
 				}
 
 				// Use config values as defaults (CLI flags override)
-				if pkiDir == "secrets/pki" && pkiCfg.Directory != "" {
+				if !cmd.Flags().Changed("pki-dir") && pkiCfg.Directory != "" {
 					pkiDir = pkiCfg.Directory
 				}
 				if len(recipients) == 0 {
@@ -4159,10 +4159,10 @@ Examples:
 				if len(identities) == 0 {
 					identities = pkiCfg.Identities
 				}
-				if commonName == "NixFleet Intermediate CA" && pkiCfg.IntermediateCA.CommonName != "" {
+				if !cmd.Flags().Changed("cn") && pkiCfg.IntermediateCA.CommonName != "" {
 					commonName = pkiCfg.IntermediateCA.CommonName
 				}
-				if organization == "NixFleet" && pkiCfg.IntermediateCA.Organization != "" {
+				if !cmd.Flags().Changed("org") && pkiCfg.IntermediateCA.Organization != "" {
 					organization = pkiCfg.IntermediateCA.Organization
 				}
 				if !cmd.Flags().Changed("validity") && pkiCfg.IntermediateCA.Validity != "" {
@@ -4304,7 +4304,7 @@ Examples:
 				}
 
 				// Use config values as defaults (CLI flags override)
-				if pkiDir == "secrets/pki" && pkiCfg.Directory != "" {
+				if !cmd.Flags().Changed("pki-dir") && pkiCfg.Directory != "" {
 					pkiDir = pkiCfg.Directory
 				}
 				if len(recipients) == 0 {
