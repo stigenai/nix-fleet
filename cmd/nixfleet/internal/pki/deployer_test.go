@@ -46,6 +46,21 @@ func TestSaveHostCertEncryptionFailure(t *testing.T) {
 			t.Errorf("%s changed after encryption failed: %v", name, err)
 		}
 	}
+	key, err := os.Stat(filepath.Join(hostDir, "service.key.age"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if key.Mode().Perm() != 0600 {
+		t.Errorf("key mode = %o, want 0600", key.Mode().Perm())
+	}
+	cert.Hostname = "new-host"
+	if err := store.SaveHostCert(cert); err == nil {
+		t.Fatal("expected encryption error on first issue")
+	}
+	files, err = os.ReadDir(filepath.Join(dir, "hosts", cert.Hostname))
+	if err != nil || len(files) != 0 {
+		t.Fatalf("expected no host files: %v, %v", files, err)
+	}
 }
 
 type fileExecutor struct {
