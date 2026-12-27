@@ -3,6 +3,11 @@ package pki
 import (
 	"bytes"
 	"context"
+	"crypto/rand"
+	"crypto/x509"
+	"crypto/x509/pkix"
+	"encoding/pem"
+	"math/big"
 	"os"
 	"path/filepath"
 	"slices"
@@ -153,5 +158,137 @@ func TestRenewCertRefusesUnknownLifetime(t *testing.T) {
 				t.Errorf("stat key = %v, want no key", err)
 			}
 		})
+	}
+}
+
+// The CA signs no value from an old certificate that it did not sign.
+func TestRenewCertRefusesUntrustedOldCert(t *testing.T) {
+	d, ca := renewFixture(t)
+	const long = 50 * 365 * 24 * time.Hour
+	rogue, err := InitCA(&CAConfig{CommonName: "test CA", Validity: long})
+	if err != nil {
+		t.Fatal(err)
+	}
+	rogueInter, err := rogue.InitIntermediateCA(&IntermediateCAConfig{CommonName: "rogue intermediate", Validity: long / 2})
+	if err != nil {
+		t.Fatal(err)
+	}
+	req := &CertRequest{Hostname: "h1", SANs: []string{"admin.example.com"}, Validity: long}
+	forged, err := rogue.IssueCert(req)
+	if err != nil {
+		t.Fatal(err)
+	}
+	chained, err := rogueInter.IssueCert(req)
+	if err != nil {
+		t.Fatal(err)
+	}
+	other, err := ca.IssueCert(&CertRequest{Hostname: "h2", SANs: []string{"admin.example.com"}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, tc := range []struct {
+		name       string
+		old, inter []byte
+		sans       []string
+		validity   time.Duration
+	}{
+		{"other CA", forged.CertPEM, nil, nil, 0},
+		{"other CA, explicit validity", forged.CertPEM, nil, nil, 240 * time.Hour},
+		{"other CA, caller SANs", forged.CertPEM, nil, []string{"a.example.com"}, 0},
+		{"other intermediate", chained.CertPEM, rogueInter.CertPEM, nil, 0},
+		{"CA certificate", ca.CertPEM, nil, nil, 0},
+		{"certificate of another host", other.CertPEM, nil, nil, 0},
+		{"not PEM, explicit validity", []byte("x"), nil, nil, 240 * time.Hour},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			writeOldCert(t, d, tc.old)
+			if tc.inter != nil {
+				if err := os.WriteFile(d.store.GetIntermediateCertPath(), tc.inter, 0644); err != nil {
+					t.Fatal(err)
+				}
+			}
+			if _, err := d.RenewCert(context.Background(), "h1", tc.sans, tc.validity); err == nil {
+				t.Error("no error")
+			}
+			got, err := os.ReadFile(d.store.GetHostCertPath("h1"))
+			if err != nil || !bytes.Equal(got, tc.old) {
+				t.Errorf("the stored certificate changed (read error: %v)", err)
+			}
+			if _, err := os.Stat(d.store.GetHostKeyPath("h1")); !os.IsNotExist(err) {
+				t.Errorf("stat key = %v, want no key", err)
+			}
+		})
+	}
+
+	// The caller gives each value, so the code does not use the old certificate.
+	t.Run("no old value needed", func(t *testing.T) {
+		writeOldCert(t, d, forged.CertPEM)
+		cert, err := d.RenewCert(context.Background(), "h1", []string{"b.example.com"}, 240*time.Hour)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if want := []string{"h1", "b.example.com"}; !slices.Equal(cert.SANs, want) {
+			t.Errorf("SANs = %v, want %v", cert.SANs, want)
+		}
+	})
+}
+
+func TestRenewCertTrustedOldCert(t *testing.T) {
+	const lifetime = 45 * 24 * time.Hour
+	d, ca := renewFixture(t)
+	ica, err := ca.InitIntermediateCA(nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(d.store.GetIntermediateCertPath(), ica.CertPEM, 0644); err != nil {
+		t.Fatal(err)
+	}
+	fromInter, err := ica.IssueCert(&CertRequest{Hostname: "h1", SANs: []string{"a.example.com"}, Validity: lifetime})
+	if err != nil {
+		t.Fatal(err)
+	}
+	// IssueCert cannot make a certificate in the past.
+	notBefore := time.Now().Add(-100 * 24 * time.Hour)
+	der, err := x509.CreateCertificate(rand.Reader, &x509.Certificate{
+		SerialNumber: big.NewInt(1),
+		Subject:      pkix.Name{CommonName: "h1"},
+		NotBefore:    notBefore,
+		NotAfter:     notBefore.Add(lifetime),
+		DNSNames:     []string{"h1", "a.example.com"},
+	}, ca.Certificate, &ca.PrivateKey.PublicKey, ca.PrivateKey)
+	if err != nil {
+		t.Fatal(err)
+	}
+	expired := pem.EncodeToMemory(&pem.Block{Type: "CERTIFICATE", Bytes: der})
+
+	for name, old := range map[string][]byte{"expired": expired, "intermediate CA": fromInter.CertPEM} {
+		t.Run(name, func(t *testing.T) {
+			writeOldCert(t, d, old)
+			cert, err := d.RenewCert(context.Background(), "h1", nil, 0)
+			if err != nil {
+				t.Fatal(err)
+			}
+			if got := cert.NotAfter.Sub(cert.NotBefore); got != lifetime {
+				t.Errorf("lifetime = %v, want %v", got, lifetime)
+			}
+			if want := []string{"h1", "a.example.com"}; !slices.Equal(cert.SANs, want) {
+				t.Errorf("SANs = %v, want %v", cert.SANs, want)
+			}
+		})
+	}
+}
+
+// writeOldCert replaces the files of h1 with only this certificate.
+func writeOldCert(t *testing.T, d *Deployer, certPEM []byte) {
+	t.Helper()
+	dir := filepath.Dir(d.store.GetHostCertPath("h1"))
+	if err := os.RemoveAll(dir); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.MkdirAll(dir, 0755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(d.store.GetHostCertPath("h1"), certPEM, 0644); err != nil {
+		t.Fatal(err)
 	}
 }
