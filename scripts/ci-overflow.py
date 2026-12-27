@@ -154,8 +154,10 @@ def self_test():
 
     out = io.StringIO()
     with contextlib.redirect_stdout(out):
-        report([job(1, "fleet-a", end="00:30"), job(2, "depot-u", "t (2)")], "2026-01-01", "2026-01-02")
-    assert "overflow 25.0%  (10 of 40 eligible min)" in out.getvalue(), out.getvalue()
+        report([job(1, "fleet-a", end="00:20"), job(2, "depot-u")], "2026-01-01", "2026-01-02")
+        report([job(1, "fleet-a"), job(2, "depot-u")], "2026-01-01", "2026-01-02")  # equal minutes
+    assert "overflow 33.3%  (10 of 30 eligible min)" in out.getvalue(), out.getvalue()
+    assert "overflow 50.0%  (10 of 20 eligible min)" in out.getvalue(), out.getvalue()
     assert exits(report, [], "2026-01-01", "2026-01-02")
 
     out = io.StringIO()  # the only fleet run of this job is before the window
@@ -182,7 +184,13 @@ def test_gh():
     real_run, real_sleep = subprocess.run, time.sleep
     replies = [(1, "API rate limit exceeded"), (1, "boom"), (1, "boom"), (0, "")]
     waits = []
-    subprocess.run = lambda *a, **k: subprocess.CompletedProcess(a, replies[0][0], "out", replies.pop(0)[1])
+
+    def run(cmd, capture_output=False, text=False):
+        assert cmd == ["gh", "api"] and capture_output and text, cmd
+        code, err = replies.pop(0)
+        return subprocess.CompletedProcess(cmd, code, "out", err)
+
+    subprocess.run = run
     time.sleep = waits.append
     try:
         with contextlib.redirect_stderr(io.StringIO()):
@@ -206,7 +214,8 @@ def test_fetch(job):
         assert args[0] == "api" and "&per_page=100&" in url, args
         page = int(url.rsplit("&page=", 1)[1])
         if "/jobs?" in url:  # a full first page, then one job on the second
-            assert "filter=all" in url, url  # earlier attempts used runner minutes too
+            # filter=all: earlier attempts used runner minutes too
+            assert re.fullmatch(r"repos/o/(small|big)/actions/runs/\d+/jobs\?filter=all&per_page=100&page=\d+", url), url
             run = int(url.split("/")[-2])
             ids = [run * 1000 + i for i in range(100)] if page == 1 else [run * 1000 + 100] if page == 2 else []
             return json.dumps({"jobs": [job(i, "fleet-a") for i in ids]})
@@ -259,7 +268,9 @@ def test_cli(job):
             fh.write(json.dumps(job(1, "fleet-a")) + "\n")
         r = cli("report", out, "2026-01-01", "2026-01-02")
         assert "overflow 0.0%" in r.stdout, r.stderr
-        assert cli().returncode == 1
+        for bad in [], ["fetch", "o"], ["report", out], ["x", "o", "2026-01-01", "2026-01-01", out], ["x", out, "0", "1"]:
+            r = cli(*bad)
+            assert r.returncode == 1 and r.stderr.startswith("How many"), (bad, r.stderr)  # the usage text
 
 
 if __name__ == "__main__":
