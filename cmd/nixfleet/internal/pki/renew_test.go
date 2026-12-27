@@ -70,6 +70,25 @@ func TestRenewCertLifetime(t *testing.T) {
 	}
 }
 
+// SANs from the caller replace the old SANs.
+func TestRenewCertCallerSANs(t *testing.T) {
+	d, ca := renewFixture(t)
+	old, err := ca.IssueCert(&CertRequest{Hostname: "h1", SANs: []string{"a.example.com"}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := d.store.SaveHostCert(old); err != nil {
+		t.Fatal(err)
+	}
+	cert, err := d.RenewCert(context.Background(), "h1", []string{"b.example.com"}, 0)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if want := []string{"h1", "b.example.com"}; !slices.Equal(cert.SANs, want) {
+		t.Errorf("SANs = %v, want %v", cert.SANs, want)
+	}
+}
+
 // With an explicit lifetime, the old certificate is not necessary.
 func TestRenewCertWithoutOldCert(t *testing.T) {
 	d, _ := renewFixture(t)
