@@ -4773,7 +4773,11 @@ Examples:
 
 				// Create PKI directory
 				mkdirCmd := fmt.Sprintf("sudo mkdir -p %s && sudo chmod 755 %s", destDir, destDir)
-				if _, err := client.Exec(ctx, mkdirCmd); err != nil {
+				mkdirResult, err := client.Exec(ctx, mkdirCmd)
+				if err == nil && mkdirResult.ExitCode != 0 {
+					err = fmt.Errorf("remote exit status %d", mkdirResult.ExitCode)
+				}
+				if err != nil {
 					fmt.Printf("  Failed to create directory: %v\n", err)
 					failedCount++
 					continue
@@ -4799,7 +4803,11 @@ Examples:
 						updateCmd = ""
 					}
 					if updateCmd != "" {
-						if _, err := client.Exec(ctx, updateCmd); err != nil {
+						trustResult, err := client.Exec(ctx, updateCmd)
+						if err == nil && trustResult.ExitCode != 0 {
+							err = fmt.Errorf("remote exit status %d", trustResult.ExitCode)
+						}
+						if err != nil {
 							fmt.Printf("  Warning: failed to update system trust: %v\n", err)
 						} else {
 							fmt.Printf("  System trust updated\n")
@@ -4813,23 +4821,27 @@ Examples:
 						hostCert, err := store.LoadHostCert(ctx, host.Name)
 						if err != nil {
 							fmt.Printf("  Failed to load host cert: %v\n", err)
-						} else {
-							// Deploy host certificate
-							hostCertDest := destDir + "/host.crt"
-							if err := pki.DeployFileContent(ctx, client, hostCert.CertPEM, hostCertDest, "0644"); err != nil {
-								fmt.Printf("  Failed to deploy host cert: %v\n", err)
-							} else {
-								fmt.Printf("  Host cert: %s\n", hostCertDest)
-							}
-
-							// Deploy host key (restricted permissions)
-							hostKeyDest := destDir + "/host.key"
-							if err := pki.DeployFileContent(ctx, client, hostCert.KeyPEM, hostKeyDest, "0600"); err != nil {
-								fmt.Printf("  Failed to deploy host key: %v\n", err)
-							} else {
-								fmt.Printf("  Host key: %s\n", hostKeyDest)
-							}
+							failedCount++
+							continue
 						}
+
+						// Deploy host certificate
+						hostCertDest := destDir + "/host.crt"
+						if err := pki.DeployFileContent(ctx, client, hostCert.CertPEM, hostCertDest, "0644"); err != nil {
+							fmt.Printf("  Failed to deploy host cert: %v\n", err)
+							failedCount++
+							continue
+						}
+						fmt.Printf("  Host cert: %s\n", hostCertDest)
+
+						// Deploy host key (restricted permissions)
+						hostKeyDest := destDir + "/host.key"
+						if err := pki.DeployFileContent(ctx, client, hostCert.KeyPEM, hostKeyDest, "0600"); err != nil {
+							fmt.Printf("  Failed to deploy host key: %v\n", err)
+							failedCount++
+							continue
+						}
+						fmt.Printf("  Host key: %s\n", hostKeyDest)
 					} else {
 						fmt.Printf("  No host certificate found (run 'nixfleet pki issue %s')\n", host.Name)
 					}
@@ -4840,6 +4852,9 @@ Examples:
 			}
 
 			fmt.Printf("Summary: %d succeeded, %d failed\n", successCount, failedCount)
+			if failedCount > 0 {
+				return fmt.Errorf("%d host(s) failed", failedCount)
+			}
 			return nil
 		},
 	}
