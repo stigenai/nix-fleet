@@ -48,13 +48,15 @@ jobs:
         with:
           persist-credentials: false
 
-      - name: Lint installer scripts
+      - name: Lint shell scripts
         run: |
+          mapfile -t files < <(git ls-files '*.sh' scripts/hooks ':!cmd/nixfleet/vendor' ':!*/testdata/*')
           # bash -n reads one file only, so check each file in turn.
-          for f in installer/*.sh; do
+          for f in "${files[@]}"; do
             bash -n "$f"
           done
-          shellcheck installer/*.sh
+          # With an empty list, shellcheck exits 3 and the step fails.
+          shellcheck "${files[@]}"
 
       - name: Test the CI overflow script
         run: python3 scripts/ci-overflow.py self-test
