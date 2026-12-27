@@ -766,6 +766,11 @@ in
         touch $out
       '';
 
+  installer-writes = pkgs.runCommand "installer-writes" { } ''
+    bash ${../installer}/writes_test.sh
+    touch $out
+  '';
+
   hyperscale-zfs-panic-halt = mkCheck "hyperscale-zfs-panic-halt" (
     let
       host = ubuntuConfig [
