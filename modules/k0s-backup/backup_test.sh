@@ -23,7 +23,7 @@ count() { find "$dest" -name 'k0s-*.age' | wc -l; }
 
 run || fail "a normal backup"
 grep -q '^k0s backup ok: ' "$t/out" || fail "the success line for the alert"
-age -d -i "$t/key" "$dest"/k0s-*.age | tar -tz | grep -q etcd-snapshot.db || fail "decrypt and read"
+age -d -i "$t/key" "$dest"/k0s-*.age | tar -tz | grep etcd-snapshot.db >/dev/null || fail "decrypt and read"
 
 touch "$dest"/k0s-2020010{1,2,3}T000000Z.tar.gz.age "$dest/keep-me"
 run || fail "a backup with old files"
