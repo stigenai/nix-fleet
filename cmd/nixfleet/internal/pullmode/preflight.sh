@@ -1,3 +1,4 @@
+# shellcheck shell=sh
 # Pull runs locally as root; SSH connectivity and sudo checks are unnecessary.
 test "$(id -u)" -eq 0
 for check in /nix:5242880 /var:1048576; do

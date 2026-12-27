@@ -47,8 +47,7 @@ SHARED_GITHUB_TOKEN_ITEM="GitHub App Key" # or set GITHUB_TOKEN env var
 # GitHub fine-grained PAT config
 GH_ORG="stigenai"
 GH_PAT_DESCRIPTION="nixfleet-agents"
-# Repository access: "all" = all repos under GH_ORG (recommended)
-GH_REPO_ACCESS="all"
+# Repository access: all repos under GH_ORG (recommended)
 # Required fine-grained PAT permissions (permission:access_level)
 GH_PAT_PERMISSIONS=(
   "contents:read"
@@ -611,6 +610,8 @@ gh_setup() {
     local name="${perm%%:*}"
     local level="${perm##*:}"
     local display_name="${name//_/ }"
+    # ${var//} cannot do the \b and \u of this sed expression.
+    # shellcheck disable=SC2001
     display_name="$(echo "$display_name" | sed 's/\b\(.\)/\u\1/g')"
     local display_level
     case "$level" in
@@ -885,6 +886,9 @@ gh_app_create_one() {
 
   local output_file
   output_file=$(mktemp)
+  # Expand now: the trap runs again when the caller returns, where the local
+  # output_file is unset and `set -u` stops the script.
+  # shellcheck disable=SC2064
   trap "rm -f '$output_file'" RETURN
 
   # Start manifest flow server in background
