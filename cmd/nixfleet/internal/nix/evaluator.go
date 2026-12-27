@@ -119,7 +119,7 @@ func (e *Evaluator) BuildHost(ctx context.Context, hostName string, base string)
 
 	// Build the configuration
 	// Use --impure and NIXPKGS_ALLOW_UNFREE=1 to allow unfree packages in user configs
-	cmd := exec.CommandContext(ctx, e.nixBin, "build", "--no-link", "--print-out-paths", "--impure", flakeRef)
+	cmd := exec.CommandContext(ctx, e.nixBin, "build", "--no-link", "--print-out-paths", "--impure", "--no-write-lock-file", flakeRef)
 	cmd.Dir = e.flakePath
 	cmd.Env = append(os.Environ(), "NIXPKGS_ALLOW_UNFREE=1")
 
