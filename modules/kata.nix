@@ -86,7 +86,7 @@ let
     # Remove the DWARF data (hundreds of MB). The BTF section stays.
     installPhase = ''
       strip --strip-debug vmlinux
-      readelf -S vmlinux | grep -q '\.BTF'
+      readelf -S vmlinux | grep '\.BTF' >/dev/null
       install -D -m 0444 vmlinux $out/vmlinux
     '';
   };
