@@ -3,6 +3,7 @@ package pki
 import (
 	"os"
 	"path/filepath"
+	"strings"
 	"testing"
 	"time"
 )
@@ -66,6 +67,34 @@ func TestPKIConfigValidateRefusesBadValidity(t *testing.T) {
 	for _, key := range []string{"rootCA", "intermediateCA", "defaults"} {
 		if err := load(t, key+": {validity: 12abcd}").Validate(); err == nil {
 			t.Errorf("%s.validity 12abcd: no error", key)
+		}
+	}
+
+	host := func(cert, validity string) string {
+		return "hosts:\n  h1:\n    certificates:\n      " + cert + ":\n        validity: " + validity
+	}
+	for _, block := range []string{
+		"hosts:", "hosts: {h1: }", "hosts: {h1: {certificates: }}", "hosts: {h1: {certificates: {host: }}}",
+		host("web", ""), host("web", "30d"), host("host", "1y"),
+	} {
+		if err := load(t, block).Validate(); err != nil {
+			t.Errorf("%q: %v", block, err)
+		}
+	}
+	for _, cert := range []string{"host", "web"} {
+		for _, validity := range []string{"12abcd", "0d", "-1d", "90", "293y", "'   '"} {
+			err := load(t, host(cert, validity)).Validate()
+			if err == nil || !strings.Contains(err.Error(), "h1/"+cert) {
+				t.Errorf("%s validity %s: error = %v, want one that names h1/%s", cert, validity, err, cert)
+			}
+		}
+	}
+
+	// The error names the first bad entry in sorted order.
+	cfg := load(t, "hosts: {h2: {certificates: {a: {validity: x}}}, h1: {certificates: {web: {validity: x}, db: {validity: x}}}}")
+	for range 20 {
+		if err := cfg.Validate(); err == nil || !strings.Contains(err.Error(), "h1/db") {
+			t.Fatalf("error = %v, want one that names h1/db", err)
 		}
 	}
 }

@@ -40,6 +40,58 @@ func TestWriteK8sSecretFileIsOwnerOnly(t *testing.T) {
 	}
 }
 
+func TestPKIIssueValidatesConfigFirst(t *testing.T) {
+	inv := filepath.Join(t.TempDir(), "inventory.yaml")
+	data := "hosts:\n  h1: {addr: 127.0.0.1, base: ubuntu}\n  h2: {addr: 127.0.0.1, base: ubuntu}\ngroups:\n  g: {hosts: [h1, h2]}\n"
+	if err := os.WriteFile(inv, []byte(data), 0600); err != nil {
+		t.Fatal(err)
+	}
+	entry := func(host, cert, validity string) string {
+		return "hosts: {" + host + ": {certificates: {" + cert + ": {validity: " + validity + "}}}}\n"
+	}
+	const age = "recipients: [age1x]\n"
+	for _, tc := range []struct {
+		name, yaml string
+		args       []string
+		want       string // the text in the error; empty means success
+	}{
+		{"bad value", age + entry("h2", "web", "12abcd"), nil, "h2/web"},
+		{"bad value of a certificate that is not issued", age + entry("h2", "db", "12abcd"), nil, "h2/db"},
+		{"bad value of a host that is not in the inventory", age + entry("h9", "web", "12abcd"), nil, "h9/web"},
+		{"good value", age + entry("h2", "web", "30d"), nil, ""},
+		{"recipient from the flag", entry("h2", "web", "30d"), []string{"--recipient", "age1x"}, ""},
+		{"recipient from the flag and bad value", entry("h2", "web", "12abcd"), []string{"--recipient", "age1x"}, "h2/web"},
+		{"no recipient", entry("h2", "web", "30d"), nil, "recipient"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			dir := pkiDir(t)
+			config := filepath.Join(t.TempDir(), "pki.yaml")
+			if err := os.WriteFile(config, []byte(tc.yaml), 0600); err != nil {
+				t.Fatal(err)
+			}
+			args := []string{"-i", inv, "-g", "g", "pki", "issue", "--all", "--name", "web", "--config", config, "--pki-dir", dir}
+			out, err := runCLI(t, append(args, tc.args...)...)
+			t.Log(out)
+			crts, globErr := filepath.Glob(filepath.Join(dir, "hosts", "*", "*.crt"))
+			if globErr != nil {
+				t.Fatal(globErr)
+			}
+			if tc.want == "" {
+				if err != nil || len(crts) != 2 {
+					t.Errorf("error = %v, certificates = %v, want 2 certificates", err, crts)
+				}
+				return
+			}
+			if err == nil || !strings.Contains(err.Error(), tc.want) {
+				t.Errorf("error = %v, want one that names %s", err, tc.want)
+			}
+			if len(crts) != 0 {
+				t.Errorf("certificates = %v, want none", crts)
+			}
+		})
+	}
+}
+
 // pkiDir makes a CA in a new directory. A fake age copies the data, so the
 // test does not need the real program.
 func pkiDir(t *testing.T) string {
