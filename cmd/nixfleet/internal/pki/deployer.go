@@ -4,6 +4,7 @@ import (
 	"context"
 	"fmt"
 	"os"
+	"slices"
 	"time"
 
 	"github.com/nixfleet/nixfleet/internal/inventory"
@@ -175,7 +176,8 @@ func (d *Deployer) CheckRenewalNeeded(ctx context.Context, daysThreshold int) ([
 	return needsRenewal, nil
 }
 
-// RenewCert renews a host certificate
+// RenewCert renews a host certificate. Empty sans or a zero validity keep the
+// value of the old certificate.
 func (d *Deployer) RenewCert(ctx context.Context, hostname string, sans []string, validity time.Duration) (*IssuedCert, error) {
 	// Load CA
 	ca, err := d.store.LoadCA(ctx)
@@ -183,12 +185,24 @@ func (d *Deployer) RenewCert(ctx context.Context, hostname string, sans []string
 		return nil, fmt.Errorf("loading CA: %w", err)
 	}
 
-	// Get existing cert info to preserve SANs if not specified
-	if len(sans) == 0 {
-		existingInfo, err := d.store.GetCertInfo(hostname)
-		if err == nil {
-			sans = existingInfo.SANs
+	existingInfo, err := d.store.GetCertInfo(hostname)
+	if len(sans) == 0 && err == nil {
+		sans = existingInfo.SANs
+		// IssueCert adds the host name as the first DNS name. Remove only that
+		// entry, because an equal IP address can follow it.
+		if i := slices.Index(sans, hostname); i >= 0 {
+			sans = slices.Delete(sans, i, i+1)
 		}
+	}
+	if validity == 0 {
+		if err != nil {
+			return nil, fmt.Errorf("reading the old certificate for its lifetime: %w", err)
+		}
+		validity = existingInfo.NotAfter.Sub(existingInfo.NotBefore)
+	}
+	// IssueCert changes 0 to 365 days, so refuse it here.
+	if validity <= 0 {
+		return nil, fmt.Errorf("certificate lifetime %v is not positive", validity)
 	}
 
 	// Issue new certificate
