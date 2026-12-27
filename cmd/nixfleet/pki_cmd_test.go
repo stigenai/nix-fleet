@@ -112,3 +112,52 @@ func TestPKIServeRefusesZeroMaxValidity(t *testing.T) {
 		t.Errorf("error = %v, want invalid --max-validity", err)
 	}
 }
+
+// An explicit --validity wins over the config, also when it is the flag default.
+func TestPKIInitValidityFlagWinsOverConfig(t *testing.T) {
+	const year = 365 * 24 * time.Hour
+	const root, intermediate = "init", "init-intermediate"
+	for _, tc := range []struct {
+		name, command, config string
+		args                  []string
+		want                  time.Duration
+	}{
+		{"root default flag", root, "2y", []string{"--validity", "10y"}, 10 * year},
+		{"root other flag", root, "2y", []string{"--validity", "3y"}, 3 * year},
+		{"root config", root, "2y", nil, 2 * year},
+		{"root no config value", root, "", nil, 10 * year},
+		{"intermediate default flag", intermediate, "2y", []string{"--validity", "5y"}, 5 * year},
+		{"intermediate other flag", intermediate, "2y", []string{"--validity", "3y"}, 3 * year},
+		{"intermediate config", intermediate, "2y", nil, 2 * year},
+		{"intermediate no config value", intermediate, "", nil, 5 * year},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			// The root here lasts 10 years, so it does not shorten the intermediate.
+			dir := pkiDir(t)
+			key, crt := "rootCA", "root.crt"
+			if tc.command == intermediate {
+				key, crt = "intermediateCA", "intermediate.crt"
+			}
+			config := filepath.Join(t.TempDir(), "pki.yaml")
+			yaml := "recipients: [age1x]\n" + key + ":\n  validity: \"" + tc.config + "\"\n"
+			if err := os.WriteFile(config, []byte(yaml), 0600); err != nil {
+				t.Fatal(err)
+			}
+			args := append([]string{"pki", tc.command, "--force", "--config", config, "--pki-dir", dir}, tc.args...)
+			if out, err := runCLI(t, args...); err != nil {
+				t.Fatalf("%v\n%s", err, out)
+			}
+			data, err := os.ReadFile(filepath.Join(dir, "ca", crt))
+			if err != nil {
+				t.Fatal(err)
+			}
+			info, err := pki.ParseCertInfo(data)
+			if err != nil {
+				t.Fatal(err)
+			}
+			if got := info.NotAfter.Sub(info.NotBefore); got != tc.want {
+				t.Errorf("lifetime = %v, want %v", got, tc.want)
+			}
+		})
+	}
+}
