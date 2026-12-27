@@ -112,3 +112,22 @@ func TestPKIServeRefusesZeroMaxValidity(t *testing.T) {
 		t.Errorf("error = %v, want invalid --max-validity", err)
 	}
 }
+
+func TestPKIRenewValidityFlag(t *testing.T) {
+	for _, tc := range []struct {
+		args []string
+		want time.Duration
+	}{
+		{nil, 0},
+		{[]string{"--validity", "240h"}, 240 * time.Hour},
+		{[]string{"--validity", "8760h"}, 8760 * time.Hour},
+	} {
+		cmd := pkiRenewCmd()
+		if err := cmd.ParseFlags(tc.args); err != nil {
+			t.Fatal(err)
+		}
+		if got, err := cmd.Flags().GetDuration("validity"); err != nil || got != tc.want {
+			t.Errorf("%v: validity = %v, %v, want %v", tc.args, got, err, tc.want)
+		}
+	}
+}
