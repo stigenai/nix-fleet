@@ -177,6 +177,10 @@ func (d *Deployer) CheckRenewalNeeded(ctx context.Context, daysThreshold int) ([
 
 // RenewCert renews a host certificate
 func (d *Deployer) RenewCert(ctx context.Context, hostname string, sans []string, validity time.Duration) (*IssuedCert, error) {
+	if err := CheckPathName("host name", hostname); err != nil {
+		return nil, err
+	}
+
 	// Load CA
 	ca, err := d.store.LoadCA(ctx)
 	if err != nil {
@@ -220,6 +224,10 @@ type RenewalInfo struct {
 
 // RevokeCert marks a certificate as revoked (adds to CRL)
 func (d *Deployer) RevokeCert(ctx context.Context, hostname string) error {
+	if err := CheckPathName("host name", hostname); err != nil {
+		return err
+	}
+
 	// For now, we implement revocation by removing the certificate
 	// A full implementation would maintain a CRL
 	certPath := d.store.GetHostCertPath(hostname)
