@@ -1,3 +1,4 @@
+# shellcheck shell=sh
 # A stale lock is left intact after SIGKILL; an operator must verify its owner
 # has stopped before removing it. Never steal a potentially live lock.
 nixfleet_lock_enter() {

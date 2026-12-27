@@ -3,6 +3,7 @@ package main
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"strings"
 
@@ -51,7 +52,7 @@ func networkStatusCmd() *cobra.Command {
 			}
 			sw, err := f.Fetch(ctx)
 			if err != nil {
-				return err
+				return printableError(err)
 			}
 			drift := network.Diff(*cfg, sw)
 			fmt.Print(renderSwitch(host, cfg, sw, drift))
@@ -108,7 +109,7 @@ one item is refused, it writes nothing.`,
 			}
 			plan, err := r.Plan(ctx)
 			if err != nil {
-				return fmt.Errorf("host %q: %w", host, err)
+				return fmt.Errorf("host %q: %w", host, printableError(err))
 			}
 			out := cmd.OutOrStdout()
 			fmt.Fprint(out, renderPlan(host, plan))
@@ -123,13 +124,22 @@ one item is refused, it writes nothing.`,
 			}
 			done, err := r.Apply(ctx, plan)
 			for _, d := range done {
-				fmt.Fprintf(out, "applied: %s\n", d)
+				fmt.Fprintf(out, "applied: %s\n", network.Printable(d))
 			}
-			return err
+			return printableError(err)
 		},
 	}
 	cmd.Flags().BoolVar(&apply, "apply", false, "Make changes (default: dry run)")
 	return cmd
+}
+
+// printableError makes the text of an error safe for a terminal. An error can
+// hold switch names and HTTP bodies.
+func printableError(err error) error {
+	if err == nil {
+		return nil
+	}
+	return errors.New(network.Printable(err.Error()))
 }
 
 func renderPlan(host string, plan network.Plan) string {
@@ -156,7 +166,7 @@ func renderPlan(host string, plan network.Plan) string {
 		}
 		fmt.Fprintf(&b, "\n%s (%d):\n", s.title, len(s.items))
 		for _, item := range s.items {
-			fmt.Fprintf(&b, "  - %s\n", item)
+			fmt.Fprintf(&b, "  - %s\n", network.Printable(item))
 		}
 	}
 	return b.String()
@@ -187,10 +197,10 @@ func networkLoadConfig(ctx context.Context, host string) (*network.Config, error
 
 func renderSwitch(host string, cfg *network.Config, sw *network.Switch, drift []string) string {
 	var b strings.Builder
-	fmt.Fprintf(&b, "Switch %q  %s %s  (%s via %s)\n\n", host, sw.Model, sw.Firmware, cfg.Vendor, cfg.Host)
+	fmt.Fprintf(&b, "Switch %q  %s %s  (%s via %s)\n\n", host, network.Printable(sw.Model), network.Printable(sw.Firmware), cfg.Vendor, cfg.Host)
 	fmt.Fprintf(&b, "VLANs (%d):\n", len(sw.VLANs))
 	for _, v := range sw.VLANs {
-		fmt.Fprintf(&b, "  %-5d %s\n", v.ID, v.Name)
+		fmt.Fprintf(&b, "  %-5d %s\n", v.ID, network.Printable(v.Name))
 	}
 	hostOf := map[string]string{}
 	for _, p := range cfg.Ports {
@@ -206,12 +216,12 @@ func renderSwitch(host string, cfg *network.Config, sw *network.Switch, drift []
 		if p.MTU > 0 {
 			mtu = fmt.Sprint(p.MTU)
 		}
-		fmt.Fprintf(&b, "  %-16s %-4s mtu %-5s pvid %-4d tagged %-14v %s\n", p.Name, link, mtu, p.PVID, p.Tagged, hostOf[p.Name])
+		fmt.Fprintf(&b, "  %-16s %-4s mtu %-5s pvid %-4d tagged %-14v %s\n", network.Printable(p.Name), link, mtu, p.PVID, p.Tagged, hostOf[p.Name])
 	}
 	if len(sw.Bonds) > 0 {
 		fmt.Fprintf(&b, "\nBonds (%d):\n", len(sw.Bonds))
 		for _, bd := range sw.Bonds {
-			fmt.Fprintf(&b, "  %-10s %s\n", bd.Name, strings.Join(bd.Members, ", "))
+			fmt.Fprintf(&b, "  %-10s %s\n", network.Printable(bd.Name), network.Printable(strings.Join(bd.Members, ", ")))
 		}
 	}
 	if len(drift) == 0 {
@@ -220,7 +230,7 @@ func renderSwitch(host string, cfg *network.Config, sw *network.Switch, drift []
 	}
 	fmt.Fprintf(&b, "\nDrift from Nix (%d):\n", len(drift))
 	for _, d := range drift {
-		fmt.Fprintf(&b, "  - %s\n", d)
+		fmt.Fprintf(&b, "  - %s\n", network.Printable(d))
 	}
 	return b.String()
 }

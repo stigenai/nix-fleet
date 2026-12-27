@@ -50,7 +50,8 @@ touch "$t/up/3"; guard n3 release || fail "release after repair"; held_by ""
 guard n2 acquire reboot || fail "acquire reboot"
 guard n2 release || fail "release before the reboot"; held_by n2 # still the same boot
 echo boot-2 >"$t/boot"; guard n2 release || fail "release after the reboot"; held_by ""
-guard n2 acquire reboot && guard n2 cancel-reboot || fail "cancel-reboot"; held_by ""
+guard n2 acquire reboot || fail "acquire reboot"
+guard n2 cancel-reboot || fail "cancel-reboot"; held_by ""
 
 rm "$t/up/"*; guard n1 acquire && fail "acquired with no API server"
 rm "$t/admin.conf"; guard n1 acquire || fail "a node that is not a member yet has nothing to guard"

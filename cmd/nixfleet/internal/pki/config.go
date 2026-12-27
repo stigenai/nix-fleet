@@ -179,21 +179,24 @@ func (c *PKIConfig) GetHostCertRequest(hostname, certName string) (*CertRequest,
 		Validity: validity,
 	}
 
-	// Add host-level SANs
-	if host, ok := c.Hosts[hostname]; ok {
+	// An empty name is the default certificate, "host".
+	if certName == "" {
+		certName = "host"
+	}
+
+	// Add host-level SANs. A null block in the YAML is a nil pointer.
+	if host := c.Hosts[hostname]; host != nil {
 		req.SANs = append(req.SANs, host.SANs...)
 
 		// Add certificate-specific config
-		if certName != "" && certName != "host" {
-			if cert, ok := host.Certificates[certName]; ok {
-				req.SANs = append(req.SANs, cert.SANs...)
-				if cert.Validity != "" {
-					v, err := ParseValidityDuration(cert.Validity)
-					if err != nil {
-						return nil, fmt.Errorf("parsing certificate validity: %w", err)
-					}
-					req.Validity = v
+		if cert := host.Certificates[certName]; cert != nil {
+			req.SANs = append(req.SANs, cert.SANs...)
+			if cert.Validity != "" {
+				v, err := ParseValidityDuration(cert.Validity)
+				if err != nil {
+					return nil, fmt.Errorf("parsing certificate validity: %w", err)
 				}
+				req.Validity = v
 			}
 		}
 	}
