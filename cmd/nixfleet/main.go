@@ -4023,7 +4023,7 @@ You can use a config file instead of CLI flags:
 				if organization == "NixFleet" && pkiCfg.RootCA.Organization != "" {
 					organization = pkiCfg.RootCA.Organization
 				}
-				if validity == "10y" && pkiCfg.RootCA.Validity != "" {
+				if !cmd.Flags().Changed("validity") && pkiCfg.RootCA.Validity != "" {
 					validity = pkiCfg.RootCA.Validity
 				}
 			}
@@ -4165,7 +4165,7 @@ Examples:
 				if organization == "NixFleet" && pkiCfg.IntermediateCA.Organization != "" {
 					organization = pkiCfg.IntermediateCA.Organization
 				}
-				if validity == "5y" && pkiCfg.IntermediateCA.Validity != "" {
+				if !cmd.Flags().Changed("validity") && pkiCfg.IntermediateCA.Validity != "" {
 					validity = pkiCfg.IntermediateCA.Validity
 				}
 			}
