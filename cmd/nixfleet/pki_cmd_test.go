@@ -1,6 +1,7 @@
 package main
 
 import (
+	"crypto/tls"
 	"os"
 	"path/filepath"
 	"slices"
@@ -66,8 +67,55 @@ func TestPKIRenewFailure(t *testing.T) {
 		{"--identity", "identity"},
 		{"--recipient", "age1x", "-r", " "},
 	} {
-		if _, err := runCLI(t, append([]string{"pki", "renew", "--pki-dir", dir}, args...)...); err == nil || !strings.Contains(err.Error(), "recipient") {
+		if _, err := runCLI(t, append([]string{"pki", "renew", "--pki-dir", dir}, args...)...); err == nil || !strings.Contains(err.Error(), "--recipient") || strings.Contains(err.Error(), "unknown flag") {
 			t.Errorf("expected recipient error, got %v", err)
+		}
+	}
+}
+
+func TestPKIRenewSuccess(t *testing.T) {
+	dir := pkiDir(t)
+	config := filepath.Join(t.TempDir(), "pki.yaml")
+	yaml := "recipients: [age1x]\nhosts:\n  h-1.example:\n    sans: [service.example]\n"
+	if err := os.WriteFile(config, []byte(yaml), 0600); err != nil {
+		t.Fatal(err)
+	}
+	if out, err := runCLI(t, "pki", "issue", "h-1.example", "--config", config, "--pki-dir", dir); err != nil {
+		t.Fatalf("%v\n%s", err, out)
+	}
+	readHostFile := func(name string) []byte {
+		t.Helper()
+		data, err := os.ReadFile(filepath.Join(dir, "hosts", "h-1.example", name))
+		if err != nil {
+			t.Fatal(err)
+		}
+		return data
+	}
+	oldKey := readHostFile("host.key.age")
+	if out, err := runCLI(t, "pki", "renew", "--force", "--pki-dir", dir, "--recipient", "age1x", "-r", "age1y", "--identity", "identity", "h-1.example"); err != nil {
+		t.Fatalf("%v\n%s", err, out)
+	}
+	cert := readHostFile("host.crt")
+	if _, err := tls.X509KeyPair(cert, readHostFile("host.key.age")); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := tls.X509KeyPair(cert, oldKey); err == nil {
+		t.Fatal("renewed certificate matches old key")
+	}
+	info, err := pki.ParseCertInfo(cert)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !slices.Contains(info.SANs, "service.example") {
+		t.Errorf("SANs = %v, want service.example", info.SANs)
+	}
+}
+
+func TestPKIRenewHostPath(t *testing.T) {
+	dir := pkiDir(t)
+	for _, host := range []string{"", ".", "..", "/absolute", "a/b", "../outside", `a\b`} {
+		if _, err := runCLI(t, "pki", "renew", "--pki-dir", dir, "-r", "age1x", "--force", "--", host); err == nil || !strings.Contains(err.Error(), "invalid host name") {
+			t.Errorf("host %q: expected invalid host name, got %v", host, err)
 		}
 	}
 }

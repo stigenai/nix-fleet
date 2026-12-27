@@ -15,6 +15,7 @@ type DeployConfig struct {
 	PKIDir      string   // Directory containing PKI files (default: secrets/pki)
 	DestDir     string   // Destination directory on hosts (default: /etc/nixfleet/pki)
 	Identities  []string // Age identity files for decryption
+	Recipients  []string // Age public recipients for encryption
 	TrustSystem bool     // Add CA to system trust store
 	CAOnly      bool     // Only deploy CA certificate
 }
@@ -37,7 +38,7 @@ type Deployer struct {
 
 // NewDeployer creates a new PKI deployer
 func NewDeployer(config *DeployConfig) *Deployer {
-	store := NewStore(config.PKIDir, nil, config.Identities)
+	store := NewStore(config.PKIDir, config.Recipients, config.Identities)
 	return &Deployer{
 		store:  store,
 		config: config,

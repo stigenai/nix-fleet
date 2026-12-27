@@ -4842,6 +4842,7 @@ func pkiRenewCmd() *cobra.Command {
 	var (
 		pkiDir     string
 		identities []string
+		recipients []string
 		validity   time.Duration
 		days       int
 		force      bool
@@ -4856,10 +4857,22 @@ Without arguments, checks all certificates and renews those expiring within --da
 With hostnames, renews certificates for the specified hosts.
 
 Examples:
-  nixfleet pki renew --days 30         # Renew certs expiring in 30 days
-  nixfleet pki renew myhost            # Renew cert for myhost
-  nixfleet pki renew --force myhost    # Force renew even if not expiring`,
+  nixfleet pki renew --recipient <public-key> --days 30
+  nixfleet pki renew --recipient <public-key> --force myhost`,
 		RunE: func(cmd *cobra.Command, args []string) error {
+			if len(recipients) == 0 {
+				return fmt.Errorf("at least one --recipient is required")
+			}
+			for _, recipient := range recipients {
+				if strings.TrimSpace(recipient) == "" {
+					return fmt.Errorf("--recipient must not be blank")
+				}
+			}
+			for _, hostname := range args {
+				if !filepath.IsLocal(hostname) || hostname == "." || strings.ContainsAny(hostname, `/\`) {
+					return fmt.Errorf("invalid host name %q", hostname)
+				}
+			}
 			ctx := cmd.Context()
 
 			store := pki.NewStore(pkiDir, nil, identities)
@@ -4870,6 +4883,7 @@ Examples:
 			deployer := pki.NewDeployer(&pki.DeployConfig{
 				PKIDir:     pkiDir,
 				Identities: identities,
+				Recipients: recipients,
 			})
 
 			// Determine which certs to renew
@@ -4894,12 +4908,14 @@ Examples:
 
 			fmt.Printf("Renewing %d certificate(s)...\n\n", len(toRenew))
 
+			failures := 0
 			for _, hostname := range toRenew {
 				// Check if cert exists and needs renewal (unless force)
 				if !force && len(args) > 0 {
 					info, err := store.GetCertInfo(hostname)
 					if err != nil {
 						fmt.Printf("%s: certificate not found\n", hostname)
+						failures++
 						continue
 					}
 					if info.DaysLeft > days {
@@ -4912,6 +4928,7 @@ Examples:
 				cert, err := deployer.RenewCert(ctx, hostname, nil, validity)
 				if err != nil {
 					fmt.Printf("%s: renewal failed - %v\n", hostname, err)
+					failures++
 					continue
 				}
 
@@ -4919,12 +4936,16 @@ Examples:
 					hostname, cert.NotAfter.Format("2006-01-02"))
 			}
 
+			if failures > 0 {
+				return fmt.Errorf("renewal failed for %d host(s)", failures)
+			}
 			return nil
 		},
 	}
 
 	cmd.Flags().StringVar(&pkiDir, "pki-dir", "secrets/pki", "Directory for PKI files")
 	cmd.Flags().StringSliceVar(&identities, "identity", nil, "Age identity files for decryption")
+	cmd.Flags().StringArrayVarP(&recipients, "recipient", "r", nil, "Age public recipient for encryption (repeat for each recipient)")
 	cmd.Flags().DurationVar(&validity, "validity", 365*24*time.Hour, "Validity period for renewed certs")
 	cmd.Flags().IntVar(&days, "days", 30, "Renew certs expiring within this many days")
 	cmd.Flags().BoolVar(&force, "force", false, "Force renewal even if cert is not expiring")
