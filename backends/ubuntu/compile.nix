@@ -1169,7 +1169,7 @@ let
       export DEBIAN_FRONTEND=noninteractive
 
       ${concatMapStringsSep "\n" (p: ''
-        if ! apt-mark showhold 2>/dev/null | grep -qx "${p}"; then
+        if ! apt-mark showhold 2>/dev/null | grep -x "${p}" >/dev/null; then
           log "  Holding apt package: ${p}"
           apt-mark hold "${p}" >/dev/null 2>&1 || log "    Warning: failed to hold ${p}"
         fi
@@ -1177,7 +1177,7 @@ let
 
       APT_MISSING=""
       ${concatMapStringsSep "\n" (p: ''
-        if ! dpkg -s "${p}" 2>/dev/null | grep -q "^Status: install ok installed"; then
+        if ! dpkg -s "${p}" 2>/dev/null | grep "^Status: install ok installed" >/dev/null; then
           APT_MISSING="$APT_MISSING ${p}"
         fi
       '') cfg.apt.packages}
@@ -1190,7 +1190,7 @@ let
       fi
 
       ${concatMapStringsSep "\n" (p: ''
-        if dpkg -s "${p}" 2>/dev/null | grep -q "^Status: install ok installed"; then
+        if dpkg -s "${p}" 2>/dev/null | grep "^Status: install ok installed" >/dev/null; then
           log "  Removing apt package: ${p}"
           apt-get remove -y "${p}" || log "    Warning: apt-get remove failed for ${p}"
         fi
