@@ -166,6 +166,7 @@ def self_test():
 
     test_gh()
     test_fetch(job)
+    test_cli(job)
     print("ok")
 
 
@@ -239,6 +240,26 @@ def test_fetch(job):
             assert exits(fetch, "o", day, last, out)
     finally:
         gh = real
+
+
+def test_cli(job):
+    with tempfile.TemporaryDirectory() as tmp:
+        fake_gh, out = os.path.join(tmp, "gh"), os.path.join(tmp, "jobs.jsonl")
+        with open(fake_gh, "w") as fh:
+            fh.write("#!/bin/sh\n")  # lists no repository
+        os.chmod(fake_gh, 0o755)
+        env = os.environ | {"PATH": tmp + os.pathsep + os.environ["PATH"]}
+
+        def cli(*args):
+            return subprocess.run([sys.executable, __file__, *args], capture_output=True, text=True, env=env)
+
+        r = cli("fetch", "o", "2026-01-01", "2026-01-01", out)
+        assert r.returncode == 0 and os.path.exists(out), r.stderr
+        with open(out, "w") as fh:
+            fh.write(json.dumps(job(1, "fleet-a")) + "\n")
+        r = cli("report", out, "2026-01-01", "2026-01-02")
+        assert "overflow 0.0%" in r.stdout, r.stderr
+        assert cli().returncode == 1
 
 
 if __name__ == "__main__":
