@@ -168,15 +168,10 @@ type CertIssuer interface {
 }
 
 // SystemdService returns the systemd service unit content
-func SystemdService(nixfleetPath, configFile, pkiDir string, identities []string) string {
+func SystemdService(nixfleetPath, pkiDir string, identities []string) string {
 	identityArgs := ""
 	for _, id := range identities {
 		identityArgs += fmt.Sprintf(" --identity %s", id)
-	}
-
-	configArg := ""
-	if configFile != "" {
-		configArg = fmt.Sprintf(" --config %s", configFile)
 	}
 
 	return fmt.Sprintf(`[Unit]
@@ -187,7 +182,7 @@ Wants=network-online.target
 
 [Service]
 Type=oneshot
-ExecStart=%s pki renew --pki-dir %s%s%s
+ExecStart=%s pki renew --pki-dir %s%s
 # Run as root to access age identity files
 User=root
 # Prevent accidental exposure of secrets
@@ -197,7 +192,7 @@ ReadWritePaths=%s
 
 [Install]
 WantedBy=multi-user.target
-`, nixfleetPath, pkiDir, identityArgs, configArg, pkiDir)
+`, nixfleetPath, pkiDir, identityArgs, pkiDir)
 }
 
 // SystemdTimer returns the systemd timer unit content

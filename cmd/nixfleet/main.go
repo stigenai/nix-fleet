@@ -5359,7 +5359,6 @@ Examples:
 
 func pkiInstallTimerCmd() *cobra.Command {
 	var (
-		configFile string
 		pkiDir     string
 		identities []string
 		schedule   string
@@ -5382,7 +5381,7 @@ Schedule examples:
   Mon *-*-* 02:00:00 - Every Monday at 2 AM
 
 Examples:
-  nixfleet pki install-timer --config secrets/pki.yaml
+  nixfleet pki install-timer --pki-dir secrets/pki
   nixfleet pki install-timer --schedule weekly
   nixfleet pki install-timer --dry-run  # Preview without installing`,
 		RunE: func(cmd *cobra.Command, args []string) error {
@@ -5412,17 +5411,8 @@ Examples:
 				absIdentities = append(absIdentities, absID)
 			}
 
-			// Resolve config file path
-			absConfig := ""
-			if configFile != "" {
-				absConfig, err = filepath.Abs(configFile)
-				if err != nil {
-					return fmt.Errorf("resolving config path: %w", err)
-				}
-			}
-
 			// Generate systemd units
-			serviceContent := pki.SystemdService(nixfleetPath, absConfig, absPkiDir, absIdentities)
+			serviceContent := pki.SystemdService(nixfleetPath, absPkiDir, absIdentities)
 			timerContent := pki.SystemdTimer(schedule)
 
 			servicePath, timerPath := pki.SystemdUnitPaths(unitName)
@@ -5482,7 +5472,6 @@ Examples:
 		},
 	}
 
-	cmd.Flags().StringVarP(&configFile, "config", "c", "", "PKI config file")
 	cmd.Flags().StringVar(&pkiDir, "pki-dir", "secrets/pki", "Directory for PKI files")
 	cmd.Flags().StringSliceVar(&identities, "identity", nil, "Age identity files for decryption")
 	cmd.Flags().StringVar(&schedule, "schedule", "daily", "Timer schedule (systemd calendar format)")
