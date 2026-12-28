@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"crypto/x509"
 	"encoding/pem"
+	"fmt"
 	"io/fs"
 	"log"
 	"maps"
@@ -43,6 +44,58 @@ func TestWriteK8sSecretFileIsOwnerOnly(t *testing.T) {
 	}
 	if string(data) != `{"kind":"Secret"}` {
 		t.Errorf("content = %q, want the new manifest", data)
+	}
+}
+
+func TestPKIIssueValidatesConfigFirst(t *testing.T) {
+	inv := filepath.Join(t.TempDir(), "inventory.yaml")
+	data := "hosts:\n  h1: {addr: 127.0.0.1, base: ubuntu}\n  h2: {addr: 127.0.0.1, base: ubuntu}\ngroups:\n  g: {hosts: [h1, h2]}\n"
+	if err := os.WriteFile(inv, []byte(data), 0600); err != nil {
+		t.Fatal(err)
+	}
+	entry := func(host, cert, validity string) string {
+		return "hosts: {" + host + ": {certificates: {" + cert + ": {validity: " + validity + "}}}}\n"
+	}
+	const age = "recipients: [age1x]\n"
+	for _, tc := range []struct {
+		name, yaml string
+		args       []string
+		want       string // the text in the error; empty means success
+	}{
+		{"bad value", age + entry("h2", "web", "12abcd"), nil, "h2/web"},
+		{"bad value of a certificate that is not issued", age + entry("h2", "db", "12abcd"), nil, "h2/db"},
+		{"bad value of a host that is not in the inventory", age + entry("h9", "web", "12abcd"), nil, "h9/web"},
+		{"good value", age + entry("h2", "web", "30d"), nil, ""},
+		{"recipient from the flag", entry("h2", "web", "30d"), []string{"--recipient", "age1x"}, ""},
+		{"recipient from the flag and bad value", entry("h2", "web", "12abcd"), []string{"--recipient", "age1x"}, "h2/web"},
+		{"no recipient", entry("h2", "web", "30d"), nil, "recipient"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			dir := pkiDir(t)
+			config := filepath.Join(t.TempDir(), "pki.yaml")
+			if err := os.WriteFile(config, []byte(tc.yaml), 0600); err != nil {
+				t.Fatal(err)
+			}
+			args := []string{"-i", inv, "-g", "g", "pki", "issue", "--all", "--name", "web", "--config", config, "--pki-dir", dir}
+			out, err := runCLI(t, append(args, tc.args...)...)
+			t.Log(out)
+			crts, globErr := filepath.Glob(filepath.Join(dir, "hosts", "*", "*.crt"))
+			if globErr != nil {
+				t.Fatal(globErr)
+			}
+			if tc.want == "" {
+				if err != nil || len(crts) != 2 {
+					t.Errorf("error = %v, certificates = %v, want 2 certificates", err, crts)
+				}
+				return
+			}
+			if err == nil || !strings.Contains(err.Error(), tc.want) {
+				t.Errorf("error = %v, want one that names %s", err, tc.want)
+			}
+			if len(crts) != 0 {
+				t.Errorf("certificates = %v, want none", crts)
+			}
+		})
 	}
 }
 
@@ -197,19 +250,19 @@ func TestPKIIssueRefusesBadConfigValidity(t *testing.T) {
 	const defaults = "hosts:\n  h1: {}\ndefaults:\n  validity: "
 
 	for _, tc := range []struct {
-		name, yaml, crt string
-		args            []string
+		name, yaml, crt, field string
+		args                   []string
 	}{
-		{"web", web + "12abcd\n", "web.crt", []string{"--name", "web"}},
-		{"host", host + "12abcd\n", "host.crt", nil},
-		{"host with flag", host + "12abcd\n", "host.crt", []string{"--validity", "30d"}},
-		{"defaults", defaults + "12abcd\n", "host.crt", nil},
-		{"defaults with flag", defaults + "12abcd\n", "host.crt", []string{"--validity", "30d"}},
+		{"web", web + "12abcd\n", "web.crt", "h1/web", []string{"--name", "web"}},
+		{"host", host + "12abcd\n", "host.crt", "h1/host", nil},
+		{"host with flag", host + "12abcd\n", "host.crt", "h1/host", []string{"--validity", "30d"}},
+		{"defaults", defaults + "12abcd\n", "host.crt", "default certificate validity", nil},
+		{"defaults with flag", defaults + "12abcd\n", "host.crt", "default certificate validity", []string{"--validity", "30d"}},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			dir, err := issueWithConfig(t, tc.yaml, tc.args...)
-			if err == nil || !strings.Contains(err.Error(), "h1") || !strings.Contains(err.Error(), "12abcd") {
-				t.Errorf("error = %v, want one that names h1 and 12abcd", err)
+			if err == nil || !strings.Contains(err.Error(), tc.field) || !strings.Contains(err.Error(), "12abcd") {
+				t.Errorf("error = %v, want one that names %s and 12abcd", err, tc.field)
 			}
 			crt := filepath.Join(dir, tc.crt)
 			if _, err := os.Stat(crt); !os.IsNotExist(err) {
@@ -641,4 +694,76 @@ func TestPKIRenewRevokePathNames(t *testing.T) {
 			}
 		}
 	})
+}
+
+// An empty --validity (for example an unset shell variable) makes no CA.
+func TestPKIInitRefusesEmptyValidity(t *testing.T) {
+	const yaml = "rootCA:\n  validity: ''\nintermediateCA:\n  validity: ''\n"
+	const root, intermediate = "init", "init-intermediate"
+	for _, tc := range []struct {
+		command string
+		files   []string
+		days    int // lifetime from a config with an empty validity
+	}{
+		{root, []string{"root.crt", "root.key.age"}, 3650},
+		{intermediate, []string{"intermediate.crt", "intermediate.key.age", "chain.crt"}, 1825},
+	} {
+		run := func(t *testing.T, dir string, args ...string) error {
+			t.Helper()
+			_, err := runCLI(t, append([]string{"pki", tc.command, "--pki-dir", dir, "--recipient", "age1x"}, args...)...)
+			return err
+		}
+		read := func(dir string) (data []string) {
+			for _, name := range tc.files {
+				b, _ := os.ReadFile(filepath.Join(dir, "ca", name))
+				data = append(data, string(b))
+			}
+			return data
+		}
+		refused := func(t *testing.T, dir, value string, args ...string) {
+			t.Helper()
+			before := read(dir)
+			err := run(t, dir, append(args, "--validity", value)...)
+			if err == nil || !strings.Contains(err.Error(), "validity") || value == "" && !strings.Contains(err.Error(), "--validity") {
+				t.Errorf("--validity %q: error = %v, want one that names it", value, err)
+			}
+			if !slices.Equal(read(dir), before) {
+				t.Errorf("--validity %q changed %v", value, tc.files)
+			}
+		}
+
+		for _, config := range []bool{false, true} {
+			t.Run(fmt.Sprintf("%s empty config=%v", tc.command, config), func(t *testing.T) {
+				dir := pkiDir(t)
+				var args []string
+				if config {
+					args = []string{"--config", pkiConfig(t, yaml)}
+				}
+				if tc.command == root {
+					refused(t, t.TempDir(), "", args...)
+				} else {
+					refused(t, dir, "", args...) // a root CA only
+					if err := run(t, dir); err != nil {
+						t.Fatal(err)
+					}
+				}
+				refused(t, dir, "", append(args, "--force")...)
+			})
+		}
+
+		t.Run(tc.command+" other values", func(t *testing.T) {
+			dir := pkiDir(t)
+			crt := filepath.Join(dir, "ca", tc.files[0])
+			refused(t, dir, " ", "--force")
+			refused(t, dir, "0d", "--force")
+			if err := run(t, dir, "--force", "--validity", "2y"); err != nil {
+				t.Fatal(err)
+			}
+			checkCert(t, crt, 730)
+			if err := run(t, dir, "--force", "--config", pkiConfig(t, yaml)); err != nil {
+				t.Fatal(err)
+			}
+			checkCert(t, crt, tc.days)
+		})
+	}
 }
