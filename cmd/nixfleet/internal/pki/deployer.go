@@ -181,6 +181,9 @@ func (d *Deployer) CheckRenewalNeeded(ctx context.Context, daysThreshold int) (n
 			}
 		}
 		if err != nil {
+			if pathErr, ok := errors.AsType[*fs.PathError](err); ok {
+				err = pathErr.Err
+			}
 			unreadable = append(unreadable, fmt.Errorf("%q: %w", hostname, err))
 			continue
 		}
