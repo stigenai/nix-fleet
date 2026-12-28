@@ -220,6 +220,11 @@ func (s *Store) SaveHostCert(cert *IssuedCert) error {
 			return fmt.Errorf("publish host file %s: %w", name, err)
 		}
 	}
+	if len(cert.ChainPEM) == 0 {
+		if err := os.Remove(filepath.Join(hostDir, certName+".chain.crt")); err != nil && !os.IsNotExist(err) {
+			return fmt.Errorf("remove old certificate chain: %w", err)
+		}
+	}
 
 	return nil
 }
