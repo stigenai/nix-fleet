@@ -4381,6 +4381,18 @@ Examples:
 				hostnames = []string{args[0]}
 			}
 
+			// Check each name before the first write, so a refusal changes no file.
+			if certName != "" {
+				if err := pki.CheckPathName("certificate name", certName); err != nil {
+					return err
+				}
+			}
+			for _, hostname := range hostnames {
+				if err := pki.CheckPathName("host name", hostname); err != nil {
+					return err
+				}
+			}
+
 			if len(recipients) == 0 {
 				return fmt.Errorf("at least one --recipient is required")
 			}
@@ -4777,6 +4789,11 @@ Examples:
 			failedCount := 0
 
 			for _, host := range hosts {
+				if err := pki.CheckPathName("host name", host.Name); err != nil {
+					fmt.Printf("Warning: skip PKI deploy: %v\n", err)
+					failedCount++
+					continue
+				}
 				fmt.Printf("%s:\n", host.Name)
 
 				client, err := pool.GetWithUser(ctx, host.Addr, host.SSHPort, host.SSHUser)
@@ -4909,6 +4926,13 @@ Examples:
 		RunE: func(cmd *cobra.Command, args []string) error {
 			ctx := cmd.Context()
 
+			// Check all hosts before the first renewal, so a refusal changes no file.
+			for _, hostname := range args {
+				if err := pki.CheckPathName("host name", hostname); err != nil {
+					return err
+				}
+			}
+
 			store := pki.NewStore(pkiDir, nil, identities)
 			if !store.CAExists() {
 				return fmt.Errorf("CA not initialized. Run 'nixfleet pki init' first")
@@ -5000,6 +5024,9 @@ Examples:
 		RunE: func(cmd *cobra.Command, args []string) error {
 			ctx := cmd.Context()
 			hostname := args[0]
+			if err := pki.CheckPathName("host name", hostname); err != nil {
+				return err
+			}
 
 			store := pki.NewStore(pkiDir, nil, nil)
 

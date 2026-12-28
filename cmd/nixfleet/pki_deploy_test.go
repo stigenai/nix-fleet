@@ -33,6 +33,7 @@ func TestPKIDeployHostFailure(t *testing.T) {
 		{name: "host certificate", fail: []string{"/host.crt"}, want: "Failed to deploy host cert", summary: "0 succeeded, 1 failed", notSent: "/host.key"},
 		{name: "host key", fail: []string{"/host.key"}, want: "Failed to deploy host key", summary: "0 succeeded, 1 failed", sent: "/host.crt"},
 		{name: "one of two hosts", hosts: badHost, want: "Connection failed", summary: "1 succeeded, 1 failed", sent: "/host.key"},
+		{name: "invalid host name", hosts: strings.Replace(badHost, "h2", `a\b`, 1), want: `invalid host name "a\\b"`, summary: "1 succeeded, 1 failed", sent: "/host.key"},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			path := os.Getenv("PATH")

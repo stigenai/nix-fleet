@@ -7,6 +7,7 @@ import (
 	"errors"
 	"fmt"
 	"io/fs"
+	"log"
 	"os"
 	"slices"
 	"time"
@@ -71,6 +72,10 @@ func (d *Deployer) IsEnabled() bool {
 func (d *Deployer) Deploy(ctx context.Context, client *ssh.Client, host *inventory.Host) *DeployResult {
 	result := &DeployResult{
 		Host: host.Name,
+	}
+	if err := CheckPathName("host name", host.Name); err != nil {
+		result.Error = err.Error()
+		return result
 	}
 
 	// Read CA certificate
@@ -163,6 +168,10 @@ func (d *Deployer) CheckRenewalNeeded(ctx context.Context, daysThreshold int) ([
 
 	var needsRenewal []*RenewalInfo
 	for _, hostname := range hosts {
+		if err := CheckPathName("host name", hostname); err != nil {
+			log.Printf("Warning: skip PKI renewal: %v", err)
+			continue
+		}
 		info, err := d.store.GetCertInfo(hostname)
 		if err != nil {
 			continue
@@ -183,6 +192,10 @@ func (d *Deployer) CheckRenewalNeeded(ctx context.Context, daysThreshold int) ([
 // RenewCert renews a host certificate. Empty sans or a zero validity keep the
 // value of the old certificate, which the fleet CA must have signed.
 func (d *Deployer) RenewCert(ctx context.Context, hostname string, sans []string, validity time.Duration) (*IssuedCert, error) {
+	if err := CheckPathName("host name", hostname); err != nil {
+		return nil, err
+	}
+
 	// Load CA
 	ca, err := d.store.LoadCA(ctx)
 	if err != nil {
@@ -288,6 +301,10 @@ type RenewalInfo struct {
 
 // RevokeCert marks a certificate as revoked (adds to CRL)
 func (d *Deployer) RevokeCert(ctx context.Context, hostname string) error {
+	if err := CheckPathName("host name", hostname); err != nil {
+		return err
+	}
+
 	// For now, we implement revocation by removing the certificate
 	// A full implementation would maintain a CRL
 	certPath := d.store.GetHostCertPath(hostname)
