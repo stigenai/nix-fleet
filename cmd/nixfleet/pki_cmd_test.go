@@ -511,6 +511,18 @@ func TestPKIRenewValidityFlag(t *testing.T) {
 	}
 }
 
+// The command passes --validity to the renewal. A negative value shows that,
+// because the renewal refuses it before it saves a file.
+func TestPKIRenewPassesValidity(t *testing.T) {
+	out, err := runCLI(t, "pki", "renew", "h1", "--force", "--validity=-1h", "--pki-dir", pkiDir(t))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if want := "certificate lifetime -1h0m0s is not positive"; !strings.Contains(out, want) {
+		t.Errorf("output = %q, want %q", out, want)
+	}
+}
+
 // An empty --validity (for example an unset shell variable) makes no CA.
 func TestPKIInitRefusesEmptyValidity(t *testing.T) {
 	const yaml = "rootCA:\n  validity: ''\nintermediateCA:\n  validity: ''\n"
