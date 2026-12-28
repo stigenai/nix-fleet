@@ -31,7 +31,7 @@ func TestSaveHostCertEncryptionFailure(t *testing.T) {
 		t.Fatal(err)
 	}
 	writeAge("printf partial > \"$last\" && exit 1")
-	cert.CertPEM, cert.ChainPEM, cert.KeyPEM = []byte("new cert"), []byte("new chain"), []byte("new key")
+	cert.CertPEM, cert.ChainPEM, cert.KeyPEM = []byte("new cert"), nil, []byte("new key")
 	if err := store.SaveHostCert(cert); err == nil {
 		t.Fatal("expected encryption error")
 	}
@@ -60,6 +60,40 @@ func TestSaveHostCertEncryptionFailure(t *testing.T) {
 	files, err = os.ReadDir(filepath.Join(dir, "hosts", cert.Hostname))
 	if err != nil || len(files) != 0 {
 		t.Fatalf("expected no host files: %v, %v", files, err)
+	}
+}
+
+func TestSaveHostCertChain(t *testing.T) {
+	dir := t.TempDir()
+	bin := t.TempDir()
+	t.Setenv("PATH", bin+":"+os.Getenv("PATH"))
+	if err := os.WriteFile(filepath.Join(bin, "age"), []byte("#!/bin/sh\nfor last; do :; done\nprintf encrypted > \"$last\"\n"), 0700); err != nil {
+		t.Fatal(err)
+	}
+	store := NewStore(dir, []string{"age1test"}, nil)
+	cert := &IssuedCert{Hostname: "h1", Name: "service", CertPEM: []byte("cert"), ChainPEM: []byte("chain"), KeyPEM: []byte("key")}
+	chain := filepath.Join(dir, "hosts", "h1", "service.chain.crt")
+	if err := store.SaveHostCert(cert); err != nil {
+		t.Fatal(err)
+	}
+	if got, err := os.ReadFile(chain); err != nil || string(got) != "chain" {
+		t.Fatalf("expected saved chain: %q, %v", got, err)
+	}
+	cert.ChainPEM = nil
+	if err := store.SaveHostCert(cert); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := os.Stat(chain); !os.IsNotExist(err) {
+		t.Fatalf("expected old chain to be absent: %v", err)
+	}
+	if err := store.SaveHostCert(cert); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.MkdirAll(filepath.Join(chain, "child"), 0700); err != nil {
+		t.Fatal(err)
+	}
+	if err := store.SaveHostCert(cert); err == nil || !strings.Contains(err.Error(), "remove old certificate chain") {
+		t.Fatalf("expected chain removal error: %v", err)
 	}
 }
 

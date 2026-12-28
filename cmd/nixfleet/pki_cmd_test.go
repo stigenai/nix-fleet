@@ -218,6 +218,32 @@ fi
 	return dir
 }
 
+func TestPKIRenewOldChain(t *testing.T) {
+	dir := pkiDir(t)
+	config := pkiConfig(t, "")
+	for _, args := range [][]string{
+		{"init-intermediate", "--recipient", "age1x"},
+		{"issue", "h1", "--config", config},
+		{"renew", "h1", "--force", "--recipient", "age1x"},
+	} {
+		if out, err := runCLI(t, append(append([]string{"pki"}, args...), "--pki-dir", dir)...); err != nil {
+			t.Fatalf("%v\n%s", err, out)
+		}
+		if args[0] == "issue" {
+			if _, err := os.Stat(filepath.Join(dir, "hosts", "h1", "host.chain.crt")); err != nil {
+				t.Fatal(err)
+			}
+		}
+	}
+	host := filepath.Join(dir, "hosts", "h1")
+	if _, err := os.Stat(filepath.Join(host, "host.chain.crt")); !os.IsNotExist(err) {
+		t.Errorf("expected old chain to be absent: %v", err)
+	}
+	if _, err := tls.LoadX509KeyPair(filepath.Join(host, "host.crt"), filepath.Join(host, "host.key.age")); err != nil {
+		t.Fatal(err)
+	}
+}
+
 // issueWithConfig runs pki issue h1 with a config and a new CA.
 func issueWithConfig(t *testing.T, yaml string, args ...string) (string, error) {
 	t.Helper()
