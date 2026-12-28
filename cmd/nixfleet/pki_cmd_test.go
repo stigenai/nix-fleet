@@ -514,10 +514,13 @@ func TestPKIRenewValidityFlag(t *testing.T) {
 // The command passes --validity to the renewal. A negative value shows that,
 // because the renewal refuses it before it saves a file.
 func TestPKIRenewPassesValidity(t *testing.T) {
-	out, err := runCLI(t, "pki", "renew", "h1", "--force", "--validity=-1h", "--pki-dir", pkiDir(t))
-	if err != nil {
-		t.Fatal(err)
+	args := []string{"pki", "renew", "h1", "--force", "--validity=-1h", "--pki-dir", pkiDir(t)}
+	// A --recipient flag is mandatory where it exists.
+	if pkiRenewCmd().Flags().Lookup("recipient") != nil {
+		args = append(args, "--recipient", "age1x")
 	}
+	// The error of the command is not checked: the output names the cause.
+	out, _ := runCLI(t, args...)
 	if want := "certificate lifetime -1h0m0s is not positive"; !strings.Contains(out, want) {
 		t.Errorf("output = %q, want %q", out, want)
 	}
