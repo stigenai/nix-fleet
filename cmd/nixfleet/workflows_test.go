@@ -4,6 +4,7 @@ import (
 	"encoding/json"
 	"os"
 	"path/filepath"
+	"reflect"
 	"regexp"
 	"strings"
 	"testing"
@@ -81,6 +82,69 @@ func TestWorkflowActionPinsAndPermissions(t *testing.T) {
 				}
 			}
 		})
+	}
+}
+
+// TestWorkflowGitleaks makes sure that CI scans the Git history for secrets and
+// that nothing can skip the scan or ignore its failure.
+func TestWorkflowGitleaks(t *testing.T) {
+	path := filepath.Join(repoRoot, ".github/workflows/ci.yml")
+	if _, err := os.Stat(filepath.Dir(path)); os.IsNotExist(err) {
+		t.Skipf("%s absent; running outside a full checkout", filepath.Dir(path))
+	}
+	body, err := os.ReadFile(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var workflow struct {
+		On       map[string]any `yaml:"on"`
+		Env      map[string]any `yaml:"env"`
+		Defaults map[string]any `yaml:"defaults"`
+		Jobs     map[string]map[string]any
+	}
+	if err := yaml.Unmarshal(body, &workflow); err != nil {
+		t.Fatal(err)
+	}
+	main := map[string]any{"branches": []any{"main"}}
+	if want := map[string]any{"push": main, "pull_request": main}; !reflect.DeepEqual(workflow.On, want) {
+		t.Errorf("triggers = %v, want %v", workflow.On, want)
+	}
+	if workflow.Env != nil || workflow.Defaults != nil {
+		t.Error("workflow env and defaults can change the scan")
+	}
+
+	// Without --diff-merges=remerge, git shows no patch for a merge commit. A
+	// secret added in a conflict resolution then passes. Gitleaks exits 0 when
+	// git log fails, so the two grep commands read its output.
+	// An exact match rejects if, needs, continue-on-error, env, a shallow
+	// checkout, a changed checksum and a command that hides a failure.
+	want := map[string]any{
+		"name":    "Gitleaks",
+		"runs-on": "ubuntu-latest",
+		"steps": []any{
+			map[string]any{
+				"name": "Checkout",
+				"uses": "actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1",
+				"with": map[string]any{"fetch-depth": 0, "persist-credentials": false},
+			},
+			map[string]any{
+				"name":  "Scan Git history for secrets",
+				"shell": "bash",
+				"run": `cd "$RUNNER_TEMP"
+curl -fsSL -o gitleaks.tar.gz https://github.com/gitleaks/gitleaks/releases/download/v8.30.1/gitleaks_8.30.1_linux_x64.tar.gz
+echo '551f6fc83ea457d62a0d98237cbad105af8d557003051f41f3e7ca7b3f2470eb  gitleaks.tar.gz' | sha256sum -c
+tar -xzf gitleaks.tar.gz gitleaks
+cd "$GITHUB_WORKSPACE"
+"$RUNNER_TEMP/gitleaks" git --log-opts='--diff-merges=remerge HEAD' --redact --no-color . 2>&1 | tee "$RUNNER_TEMP/scan.log"
+# Gitleaks exits 0 when git log fails. Fail on its error or on an empty scan.
+grep -E ' [1-9][0-9]* commits scanned' "$RUNNER_TEMP/scan.log"
+! grep ' ERR ' "$RUNNER_TEMP/scan.log"
+`,
+			},
+		},
+	}
+	if got := workflow.Jobs["gitleaks"]; !reflect.DeepEqual(got, want) {
+		t.Errorf("jobs.gitleaks = %#v, want %#v", got, want)
 	}
 }
 

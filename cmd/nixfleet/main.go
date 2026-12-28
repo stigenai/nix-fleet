@@ -4039,6 +4039,10 @@ You can use a config file instead of CLI flags:
 				return fmt.Errorf("at least one --recipient is required for encrypting the CA private key")
 			}
 
+			if validity == "" {
+				return fmt.Errorf("--validity must not be empty (use e.g., 10y, 90d, 8760h)")
+			}
+
 			// Parse validity using our helper
 			validityDuration, err := pki.ParseValidityDuration(validity)
 			if err != nil {
@@ -4186,6 +4190,10 @@ Examples:
 				return fmt.Errorf("at least one --recipient is required for encrypting the intermediate CA key")
 			}
 
+			if validity == "" {
+				return fmt.Errorf("--validity must not be empty (use e.g., 5y, 90d, 8760h)")
+			}
+
 			// Parse validity using our helper
 			validityDuration, err := pki.ParseValidityDuration(validity)
 			if err != nil {
@@ -4301,6 +4309,13 @@ Examples:
 				pkiCfg, err = pki.LoadPKIConfig(configFile)
 				if err != nil {
 					return fmt.Errorf("loading config: %w", err)
+				}
+				// --recipient can replace recipients that the config does not have.
+				if len(pkiCfg.Recipients) == 0 {
+					pkiCfg.Recipients = recipients
+				}
+				if err := pkiCfg.Validate(); err != nil {
+					return fmt.Errorf("invalid config: %w", err)
 				}
 
 				// Use config values as defaults (CLI flags override)
