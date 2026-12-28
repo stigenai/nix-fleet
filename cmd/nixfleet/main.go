@@ -3,6 +3,7 @@ package main
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"os"
 	"os/exec"
@@ -4915,6 +4916,7 @@ func pkiRenewCmd() *cobra.Command {
 		Long: `Renew certificates that are expiring or have expired.
 
 Without arguments, checks all certificates and renews those expiring within --days.
+It then fails if it cannot read the host.crt of a host.
 With hostnames, renews certificates for the specified hosts.
 A renewed certificate keeps the lifetime of the old one, unless you set --validity.
 The new certificate cannot end after the CA that signs it.
@@ -4945,18 +4947,25 @@ Examples:
 
 			// Determine which certs to renew
 			var toRenew []string
+			var unreadableErr error
 			if len(args) > 0 {
 				// Specific hosts provided
 				toRenew = args
 			} else {
 				// Check for expiring certs
-				renewalInfos, err := deployer.CheckRenewalNeeded(ctx, days)
+				renewalInfos, unreadable, err := deployer.CheckRenewalNeeded(ctx, days)
 				if err != nil {
 					return fmt.Errorf("checking renewal: %w", err)
 				}
+				// Renew the other hosts first, then fail.
+				if len(unreadable) > 0 {
+					unreadableErr = fmt.Errorf("cannot read the certificate of %d host(s):\n%w", len(unreadable), errors.Join(unreadable...))
+				}
 				if len(renewalInfos) == 0 {
-					fmt.Println("No certificates need renewal")
-					return nil
+					if unreadableErr == nil {
+						fmt.Println("No certificates need renewal")
+					}
+					return unreadableErr
 				}
 				for _, info := range renewalInfos {
 					toRenew = append(toRenew, info.Hostname)
@@ -4990,7 +4999,7 @@ Examples:
 					hostname, cert.NotAfter.Format("2006-01-02"))
 			}
 
-			return nil
+			return unreadableErr
 		},
 	}
 

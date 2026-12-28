@@ -421,9 +421,12 @@ func (p *Pipeline) ApplyWithHealthChecks(ctx context.Context, hosts []*inventory
 // autoRenewCerts checks for expiring certificates and renews them before deployment
 func (p *Pipeline) autoRenewCerts(ctx context.Context, hosts []*inventory.Host) error {
 	// Check which certs need renewal
-	renewalInfos, err := p.pkiDeployer.CheckRenewalNeeded(ctx, p.config.PKIRenewDays)
+	renewalInfos, unreadable, err := p.pkiDeployer.CheckRenewalNeeded(ctx, p.config.PKIRenewDays)
 	if err != nil {
 		return fmt.Errorf("checking renewal: %w", err)
+	}
+	for _, certErr := range unreadable {
+		log.Printf("Warning: cannot read certificate of %v", certErr)
 	}
 
 	if len(renewalInfos) == 0 {
