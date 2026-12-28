@@ -1,9 +1,11 @@
 package main
 
 import (
+	"bytes"
 	"crypto/x509"
 	"encoding/pem"
 	"io/fs"
+	"log"
 	"maps"
 	"os"
 	"path/filepath"
@@ -540,6 +542,39 @@ func TestPKIIssuePathNames(t *testing.T) {
 			}
 		}
 	})
+}
+
+func TestPKIRenewWarnsAboutInvalidDirectory(t *testing.T) {
+	dir := pkiDir(t)
+	if out, err := runCLI(t, "pki", "issue", "h1", "--pki-dir", dir, "--recipient", "age1x"); err != nil {
+		t.Fatalf("%v\n%s", err, out)
+	}
+	legacy := filepath.Join(dir, "hosts", `a\b`)
+	if err := os.Mkdir(legacy, 0700); err != nil {
+		t.Fatal(err)
+	}
+	cert, err := os.ReadFile(filepath.Join(dir, "hosts", "h1", "host.crt"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	legacyCert := filepath.Join(legacy, "host.crt")
+	if err := os.WriteFile(legacyCert, cert, 0600); err != nil {
+		t.Fatal(err)
+	}
+	var warnings bytes.Buffer
+	writer := log.Writer()
+	t.Cleanup(func() { log.SetOutput(writer) })
+	log.SetOutput(&warnings)
+	out, err := runCLI(t, "pki", "renew", "--force", "--days", "0", "--pki-dir", dir)
+	if err != nil || !strings.Contains(out, "No certificates need renewal") {
+		t.Fatalf("renew = %q, %v", out, err)
+	}
+	if !strings.Contains(warnings.String(), `invalid host name "a\\b"`) {
+		t.Errorf("warning = %q, want the invalid host name", warnings.String())
+	}
+	if got, err := os.ReadFile(legacyCert); err != nil || !bytes.Equal(got, cert) {
+		t.Fatalf("legacy certificate changed: %v", err)
+	}
 }
 
 func TestPKIRenewRevokePathNames(t *testing.T) {

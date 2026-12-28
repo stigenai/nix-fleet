@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/base64"
 	"errors"
+	"github.com/nixfleet/nixfleet/internal/inventory"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -27,6 +28,14 @@ func (e *fileExecutor) Exec(_ context.Context, command string) (*ssh.ExecResult,
 func (e *fileExecutor) ExecSudoStdin(_ context.Context, command string, input []byte) (*ssh.ExecResult, error) {
 	e.command, e.input = command, input
 	return &e.result, e.err
+}
+
+func TestDeployRejectsInvalidHostName(t *testing.T) {
+	d := NewDeployer(&DeployConfig{PKIDir: t.TempDir()})
+	result := d.Deploy(context.Background(), nil, &inventory.Host{Name: `a\b`})
+	if result.Success || !strings.Contains(result.Error, `invalid host name "a\\b"`) {
+		t.Fatalf("deploy = %+v, want an invalid host name error", result)
+	}
 }
 
 func TestDeployFileContentPrivateStdin(t *testing.T) {
