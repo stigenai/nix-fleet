@@ -328,12 +328,8 @@ let
       [Unit]
       Description=${svc.description}
       After=network.target
-      # NB: deliberately NO Wants/After=dev-kfd.device. The amdkfd device does
-      # not activate as a systemd .device unit (it stays inactive/dead even
-      # though /dev/kfd exists), so an After=dev-kfd.device ordering stalls the
-      # service's start job forever at boot — the unit never auto-starts after a
-      # reboot. GPU readiness is instead handled robustly by the ExecStartPre
-      # below, which polls for /dev/kfd directly.
+      # The amdkfd device can stay inactive in systemd even when /dev/kfd exists.
+      # ExecStartPre checks for a ROCm device before the server starts.
 
       [Service]
       Type=simple
@@ -342,14 +338,13 @@ let
       Environment=LD_LIBRARY_PATH=${svc.ldLibraryPath}
       ${concatStringsSep "\n" (mapAttrsToList (k: v: "Environment=${k}=${v}") svc.rocmEnv)}
       ${optionalString (staggerSec > 0) "ExecStartPre=/bin/sleep ${toString staggerSec}"}
-      ExecStartPre=/bin/bash -c 'for i in $(seq 1 30); do [ -e /dev/kfd ] && exit 0; sleep 1; done; echo "WARNING: /dev/kfd not found after 30s"'
+      ${optionalString (svc.gpuLayers > 0) ''
+        ExecStartPre=:/bin/bash -o pipefail -c 'for _ in {1..30}; do "$1" --list-devices | grep -E "^  ROCm[0-9]+:" >/dev/null && exit 0; sleep 1; done; echo "No ROCm device found" >&2; exit 1' rocm-probe "${svc.binary}"
+      ''}
       ExecStart=${mkExecStart name svc}
       Restart=on-failure
       RestartSec=10
-      # TimeoutStartSec must exceed the stagger sleep (which runs in ExecStartPre
-      # and counts toward the start timeout) plus the /dev/kfd poll, or the
-      # higher-index services get killed mid-stagger with result 'timeout' and
-      # crash-loop. systemd's 90s default is too small once the stagger grows.
+      # Allow the full stagger delay and cap the total probe time at 120s.
       TimeoutStartSec=${toString (staggerSec + 120)}
       LimitMEMLOCK=infinity
 
