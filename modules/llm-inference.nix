@@ -328,7 +328,7 @@ let
       [Unit]
       Description=${svc.description}
       After=network.target
-      # The amdkfd device can stay inactive in systemd even when /dev/kfd exists.
+      # After=dev-kfd.device can stall startup even when /dev/kfd exists.
       # ExecStartPre checks for a ROCm device before the server starts.
 
       [Service]
