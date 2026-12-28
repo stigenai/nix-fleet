@@ -4916,6 +4916,8 @@ func pkiRenewCmd() *cobra.Command {
 
 Without arguments, checks all certificates and renews those expiring within --days.
 With hostnames, renews certificates for the specified hosts.
+A renewed certificate keeps the lifetime of the old one, unless you set --validity.
+The new certificate cannot end after the CA that signs it.
 
 Examples:
   nixfleet pki renew --days 30         # Renew certs expiring in 30 days
@@ -4994,7 +4996,7 @@ Examples:
 
 	cmd.Flags().StringVar(&pkiDir, "pki-dir", "secrets/pki", "Directory for PKI files")
 	cmd.Flags().StringSliceVar(&identities, "identity", nil, "Age identity files for decryption")
-	cmd.Flags().DurationVar(&validity, "validity", 365*24*time.Hour, "Validity period for renewed certs")
+	cmd.Flags().DurationVar(&validity, "validity", 0, "Validity period for renewed certs, for example 240h (default: the lifetime of the old cert)")
 	cmd.Flags().IntVar(&days, "days", 30, "Renew certs expiring within this many days")
 	cmd.Flags().BoolVar(&force, "force", false, "Force renewal even if cert is not expiring")
 

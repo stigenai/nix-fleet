@@ -496,6 +496,40 @@ func TestPKIInitValidityFlagWinsOverConfig(t *testing.T) {
 	}
 }
 
+func TestPKIRenewValidityFlag(t *testing.T) {
+	for _, tc := range []struct {
+		args []string
+		want time.Duration
+	}{
+		{nil, 0},
+		{[]string{"--validity", "240h"}, 240 * time.Hour},
+		{[]string{"--validity", "8760h"}, 8760 * time.Hour},
+	} {
+		cmd := pkiRenewCmd()
+		if err := cmd.ParseFlags(tc.args); err != nil {
+			t.Fatal(err)
+		}
+		if got, err := cmd.Flags().GetDuration("validity"); err != nil || got != tc.want {
+			t.Errorf("%v: validity = %v, %v, want %v", tc.args, got, err, tc.want)
+		}
+	}
+}
+
+// The command passes --validity to the renewal. A negative value shows that,
+// because the renewal refuses it before it saves a file.
+func TestPKIRenewPassesValidity(t *testing.T) {
+	args := []string{"pki", "renew", "h1", "--force", "--validity=-1h", "--pki-dir", pkiDir(t)}
+	// A --recipient flag is mandatory where it exists.
+	if pkiRenewCmd().Flags().Lookup("recipient") != nil {
+		args = append(args, "--recipient", "age1x")
+	}
+	// The error of the command is not checked: the output names the cause.
+	out, _ := runCLI(t, args...)
+	if want := "certificate lifetime -1h0m0s is not positive"; !strings.Contains(out, want) {
+		t.Errorf("output = %q, want %q", out, want)
+	}
+}
+
 // nestedPKI makes a CA three levels below a new root, so that a path escape
 // stays in the root.
 func nestedPKI(t *testing.T) (root, dir string) {

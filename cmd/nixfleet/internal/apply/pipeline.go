@@ -445,8 +445,7 @@ func (p *Pipeline) autoRenewCerts(ctx context.Context, hosts []*inventory.Host) 
 
 		log.Printf("Auto-renewing certificate for %s (%s)", info.Hostname, info.Reason)
 
-		// Renew with default validity (1 year)
-		_, err := p.pkiDeployer.RenewCert(ctx, info.Hostname, nil, 365*24*time.Hour)
+		_, err := p.pkiDeployer.RenewCert(ctx, info.Hostname, nil, 0)
 		if err != nil {
 			log.Printf("Warning: failed to renew cert for %s: %v", info.Hostname, err)
 			continue
