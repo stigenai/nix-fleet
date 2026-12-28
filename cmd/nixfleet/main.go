@@ -4381,6 +4381,18 @@ Examples:
 				hostnames = []string{args[0]}
 			}
 
+			// Check each name before the first write, so a refusal changes no file.
+			if certName != "" {
+				if err := pki.CheckPathName("certificate name", certName); err != nil {
+					return err
+				}
+			}
+			for _, hostname := range hostnames {
+				if err := pki.CheckPathName("host name", hostname); err != nil {
+					return err
+				}
+			}
+
 			if len(recipients) == 0 {
 				return fmt.Errorf("at least one --recipient is required")
 			}
@@ -4777,6 +4789,11 @@ Examples:
 			failedCount := 0
 
 			for _, host := range hosts {
+				if err := pki.CheckPathName("host name", host.Name); err != nil {
+					fmt.Printf("Warning: skip PKI deploy: %v\n", err)
+					failedCount++
+					continue
+				}
 				fmt.Printf("%s:\n", host.Name)
 
 				client, err := pool.GetWithUser(ctx, host.Addr, host.SSHPort, host.SSHUser)
@@ -4900,6 +4917,8 @@ func pkiRenewCmd() *cobra.Command {
 
 Without arguments, checks all certificates and renews those expiring within --days.
 With hostnames, renews certificates for the specified hosts.
+A renewed certificate keeps the lifetime of the old one, unless you set --validity.
+The new certificate cannot end after the CA that signs it.
 
 Examples:
   nixfleet pki renew --recipient <public-key> --days 30
@@ -4913,12 +4932,14 @@ Examples:
 					return fmt.Errorf("--recipient must not be blank")
 				}
 			}
+			ctx := cmd.Context()
+
+			// Check all hosts before the first renewal, so a refusal changes no file.
 			for _, hostname := range args {
-				if !filepath.IsLocal(hostname) || hostname == "." || strings.ContainsAny(hostname, `/\`) {
-					return fmt.Errorf("invalid host name %q", hostname)
+				if err := pki.CheckPathName("host name", hostname); err != nil {
+					return err
 				}
 			}
-			ctx := cmd.Context()
 
 			store := pki.NewStore(pkiDir, nil, identities)
 			if !store.CAExists() {
@@ -4991,7 +5012,7 @@ Examples:
 	cmd.Flags().StringVar(&pkiDir, "pki-dir", "secrets/pki", "Directory for PKI files")
 	cmd.Flags().StringSliceVar(&identities, "identity", nil, "Age identity files for decryption")
 	cmd.Flags().StringArrayVarP(&recipients, "recipient", "r", nil, "Age public recipient for encryption (repeat for each recipient)")
-	cmd.Flags().DurationVar(&validity, "validity", 365*24*time.Hour, "Validity period for renewed certs")
+	cmd.Flags().DurationVar(&validity, "validity", 0, "Validity period for renewed certs, for example 240h (default: the lifetime of the old cert)")
 	cmd.Flags().IntVar(&days, "days", 30, "Renew certs expiring within this many days")
 	cmd.Flags().BoolVar(&force, "force", false, "Force renewal even if cert is not expiring")
 
@@ -5019,6 +5040,9 @@ Examples:
 		RunE: func(cmd *cobra.Command, args []string) error {
 			ctx := cmd.Context()
 			hostname := args[0]
+			if err := pki.CheckPathName("host name", hostname); err != nil {
+				return err
+			}
 
 			store := pki.NewStore(pkiDir, nil, nil)
 

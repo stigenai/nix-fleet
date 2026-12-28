@@ -173,13 +173,34 @@ func (s *Store) GetChainCertPath() string {
 	return filepath.Join(s.baseDir, "ca", "chain.crt")
 }
 
+// CheckPathName refuses a host or certificate name that is not one path element.
+// field names the value in the error.
+func CheckPathName(field, name string) error {
+	if !filepath.IsLocal(name) || name == "." || strings.ContainsAny(name, "/\\\x00") {
+		return fmt.Errorf("invalid %s %q: it must be one path element", field, name)
+	}
+	return nil
+}
+
+// certFileName checks both names and returns the certificate name, which is
+// "host" when empty.
+func certFileName(hostname, certName string) (string, error) {
+	if certName == "" {
+		certName = "host"
+	}
+	if err := CheckPathName("host name", hostname); err != nil {
+		return "", err
+	}
+	return certName, CheckPathName("certificate name", certName)
+}
+
 // SaveHostCert saves a host certificate and encrypted private key
 // Supports named certificates: secrets/pki/hosts/{hostname}/{name}.crt
 // If the certificate includes a chain (from intermediate CA), saves it as {name}.chain.crt
 func (s *Store) SaveHostCert(cert *IssuedCert) error {
-	certName := cert.Name
-	if certName == "" {
-		certName = "host"
+	certName, err := certFileName(cert.Hostname, cert.Name)
+	if err != nil {
+		return err
 	}
 
 	hostDir := filepath.Join(s.baseDir, "hosts", cert.Hostname)
@@ -236,8 +257,9 @@ func (s *Store) LoadHostCert(ctx context.Context, hostname string) (*IssuedCert,
 
 // LoadNamedCert loads a named certificate for a host
 func (s *Store) LoadNamedCert(ctx context.Context, hostname, certName string) (*IssuedCert, error) {
-	if certName == "" {
-		certName = "host"
+	certName, err := certFileName(hostname, certName)
+	if err != nil {
+		return nil, err
 	}
 
 	hostDir := filepath.Join(s.baseDir, "hosts", hostname)
@@ -293,10 +315,7 @@ func (s *Store) HostCertExists(hostname string) bool {
 
 // NamedCertExists checks if a named certificate exists for a host
 func (s *Store) NamedCertExists(hostname, certName string) bool {
-	if certName == "" {
-		certName = "host"
-	}
-	certPath := filepath.Join(s.baseDir, "hosts", hostname, certName+".crt")
+	certPath := s.GetNamedCertPath(hostname, certName)
 	_, err := os.Stat(certPath)
 	return err == nil
 }
@@ -325,6 +344,10 @@ func (s *Store) ListHostCerts() ([]string, error) {
 
 // ListHostNamedCerts returns all certificate names for a host
 func (s *Store) ListHostNamedCerts(hostname string) ([]string, error) {
+	if err := CheckPathName("host name", hostname); err != nil {
+		return nil, err
+	}
+
 	hostDir := filepath.Join(s.baseDir, "hosts", hostname)
 
 	entries, err := os.ReadDir(hostDir)
@@ -356,10 +379,12 @@ func (s *Store) GetHostCertPath(hostname string) string {
 	return s.GetNamedCertPath(hostname, "host")
 }
 
-// GetNamedCertPath returns the path to a named certificate
+// GetNamedCertPath returns the path to a named certificate, or "" for an
+// invalid name
 func (s *Store) GetNamedCertPath(hostname, certName string) string {
-	if certName == "" {
-		certName = "host"
+	certName, err := certFileName(hostname, certName)
+	if err != nil {
+		return ""
 	}
 	return filepath.Join(s.baseDir, "hosts", hostname, certName+".crt")
 }
@@ -369,10 +394,12 @@ func (s *Store) GetHostKeyPath(hostname string) string {
 	return s.GetNamedKeyPath(hostname, "host")
 }
 
-// GetNamedKeyPath returns the path to a named certificate's encrypted key
+// GetNamedKeyPath returns the path to a named certificate's encrypted key, or ""
+// for an invalid name
 func (s *Store) GetNamedKeyPath(hostname, certName string) string {
-	if certName == "" {
-		certName = "host"
+	certName, err := certFileName(hostname, certName)
+	if err != nil {
+		return ""
 	}
 	return filepath.Join(s.baseDir, "hosts", hostname, certName+".key.age")
 }
@@ -442,8 +469,9 @@ func (s *Store) GetCertInfo(hostname string) (*CertInfo, error) {
 
 // GetNamedCertInfo reads and parses a named certificate from disk
 func (s *Store) GetNamedCertInfo(hostname, certName string) (*CertInfo, error) {
-	if certName == "" {
-		certName = "host"
+	certName, err := certFileName(hostname, certName)
+	if err != nil {
+		return nil, err
 	}
 	certPath := filepath.Join(s.baseDir, "hosts", hostname, certName+".crt")
 	certPEM, err := os.ReadFile(certPath)
