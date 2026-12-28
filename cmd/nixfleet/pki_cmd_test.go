@@ -197,7 +197,7 @@ func pkiDir(t *testing.T) string {
 if [ -n "$AGE_TEST_LOG" ]; then printf '%s\n' "$@" >> "$AGE_TEST_LOG"; fi
 for last; do :; done
 if [ "$1" = --encrypt ]; then
-  if [ -n "$AGE_TEST_FAIL" ]; then
+  if [ -n "$AGE_TEST_FAIL" ] && [ ! -e "$AGE_TEST_FAIL" ]; then
     printf partial > "$last" || exit 2
     touch "$AGE_TEST_FAIL"
     exit 1
@@ -610,40 +610,40 @@ func TestPKIRenewHostPath(t *testing.T) {
 func TestPKIRenewBatch(t *testing.T) {
 	dir := pkiDir(t)
 	config := filepath.Join(t.TempDir(), "pki.yaml")
-	if err := os.WriteFile(config, []byte("recipients: [age1x]\nhosts:\n  h1: {}\n"), 0600); err != nil {
+	if err := os.WriteFile(config, []byte("recipients: [age1x]\nhosts:\n  h1: {}\n  h2: {}\n"), 0600); err != nil {
 		t.Fatal(err)
 	}
 	if out, err := runCLI(t, "pki", "issue", "h1", "--config", config, "--pki-dir", dir); err != nil {
 		t.Fatalf("%v\n%s", err, out)
 	}
 	certPath := filepath.Join(dir, "hosts", "h1", "host.crt")
-	readCert := func() string {
+	readCert := func(path string) string {
 		t.Helper()
-		data, err := os.ReadFile(certPath)
+		data, err := os.ReadFile(path)
 		if err != nil {
 			t.Fatal(err)
 		}
 		return string(data)
 	}
-	old := readCert()
+	old := readCert(certPath)
 	args := []string{"pki", "renew", "--pki-dir", dir, "-r", "age1x"}
 	if _, err := runCLI(t, append(slices.Clone(args), "missing", "h1")...); err == nil || !strings.Contains(err.Error(), "1 host(s)") {
 		t.Fatalf("expected one host failure, got %v", err)
 	}
-	if readCert() != old {
+	if readCert(certPath) != old {
 		t.Fatal("renew changed a host outside the renewal window")
 	}
 	if _, err := runCLI(t, append(slices.Clone(args), "--days", "400", "missing", "h1")...); err == nil || !strings.Contains(err.Error(), "1 host(s)") {
 		t.Fatalf("expected one host failure, got %v", err)
 	}
-	if readCert() == old {
+	if readCert(certPath) == old {
 		t.Fatal("renew did not continue to the next host")
 	}
-	old = readCert()
+	old = readCert(certPath)
 	if out, err := runCLI(t, append(slices.Clone(args), "--days", "400")...); err != nil {
 		t.Fatalf("%v\n%s", err, out)
 	}
-	if readCert() == old {
+	if readCert(certPath) == old {
 		t.Fatal("renew did not select the due host")
 	}
 	hostDir := filepath.Dir(certPath)
@@ -663,12 +663,17 @@ func TestPKIRenewBatch(t *testing.T) {
 		}
 		return files.String()
 	}
+	if out, err := runCLI(t, "pki", "issue", "h2", "--config", config, "--pki-dir", dir); err != nil {
+		t.Fatalf("%v\n%s", err, out)
+	}
+	secondCert := filepath.Join(dir, "hosts", "h2", "host.crt")
+	secondBefore := readCert(secondCert)
 	before := snapshot()
 	marker := filepath.Join(t.TempDir(), "partial-write")
 	t.Setenv("AGE_TEST_FAIL", marker)
 	for _, args := range [][]string{
 		{"--force", "h1"},
-		{"--force", "-r", "age1x", "h1"},
+		{"--force", "-r", "age1x", "h1", "h2"},
 	} {
 		if _, err := runCLI(t, append([]string{"pki", "renew", "--pki-dir", dir}, args...)...); err == nil {
 			t.Fatal("expected renewal error")
@@ -680,6 +685,9 @@ func TestPKIRenewBatch(t *testing.T) {
 	if _, err := os.Stat(marker); err != nil {
 		t.Fatal("fake age did not write partial output:", err)
 	}
+	if readCert(secondCert) == secondBefore {
+		t.Fatal("renew did not continue after the first host failed to encrypt its key")
+	}
 }
 
 func TestPKIInstallTimerRecipients(t *testing.T) {
@@ -688,6 +696,7 @@ func TestPKIInstallTimerRecipients(t *testing.T) {
 	for _, args := range [][]string{
 		nil, {"-r", ""}, {"-r", "age1x\nUser=root"}, {"-r", "age1%h"},
 		{"-r", "age1$x"}, {"-r", "age1x age1y"}, {"-r", "AGE-SECRET-KEY-1EXAMPLE"},
+		{"-r", "age1"}, {"-r", "age1X"}, {"-r", "age1x", "-r", "age1%h"},
 	} {
 		out, err := runCLI(t, append(slices.Clone(base), args...)...)
 		if err == nil || !strings.Contains(err.Error(), "--recipient") || strings.Contains(out, "ExecStart=") {
