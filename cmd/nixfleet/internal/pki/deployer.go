@@ -243,7 +243,7 @@ func (d *Deployer) trustedCertInfo(ca *CA, hostname string) (*CertInfo, error) {
 	if err != nil {
 		return nil, err
 	}
-	cert, err := parseCertPEM(certPEM)
+	cert, err := decodeCertificatePEM(certPEM)
 	if err != nil {
 		return nil, err
 	}
@@ -257,7 +257,7 @@ func (d *Deployer) trustedCertInfo(ca *CA, hostname string) (*CertInfo, error) {
 			// Use %v: with %w, RenewCert reads this as a missing old certificate.
 			return nil, fmt.Errorf("the root CA did not sign it, and no intermediate CA is readable: %v", err)
 		}
-		inter, err := parseCertPEM(interPEM)
+		inter, err := decodeCertificatePEM(interPEM)
 		if err != nil {
 			return nil, fmt.Errorf("intermediate CA: %w", err)
 		}
@@ -271,7 +271,7 @@ func (d *Deployer) trustedCertInfo(ca *CA, hostname string) (*CertInfo, error) {
 	return ParseCertInfo(certPEM)
 }
 
-func parseCertPEM(certPEM []byte) (*x509.Certificate, error) {
+func decodeCertificatePEM(certPEM []byte) (*x509.Certificate, error) {
 	block, _ := pem.Decode(certPEM)
 	if block == nil {
 		return nil, errors.New("failed to decode PEM")

@@ -24,7 +24,7 @@ func testCA(t *testing.T) *CA {
 	ca, err := InitCA(&CAConfig{
 		CommonName:   "Test Fleet CA",
 		Organization: "Test",
-		Validity:     24 * time.Hour,
+		Validity:     30 * 24 * time.Hour,
 	})
 	if err != nil {
 		t.Fatal(err)
@@ -327,5 +327,24 @@ func TestStartServerRefusesAnUnconstrainedConfig(t *testing.T) {
 	w := NewCertManagerWebhook(testCA(t), DefaultCertManagerConfig())
 	if err := w.StartServer(t.Context()); err == nil {
 		t.Fatal("StartServer() = nil, want a refusal")
+	}
+}
+
+// A CA near its end is our fault, not the requester's: 500, not 403.
+func TestServeHTTPReportsAnExpiringCA(t *testing.T) {
+	w := testWebhook(t)
+	w.ca = shortCA(t, 12*time.Hour)
+	csrPEM, _ := makeCSR(t, csrOpts{cn: "host.example.com", dns: []string{"host.example.com"}})
+
+	rec := httptest.NewRecorder()
+	w.ServeHTTP(rec, httptest.NewRequest(http.MethodPost, "/sign", signRequest(t, csrPEM, DefaultSignerName)))
+
+	var resp CertManagerSignResponse
+	if err := json.Unmarshal(rec.Body.Bytes(), &resp); err != nil {
+		t.Fatal(err)
+	}
+	if rec.Code != http.StatusInternalServerError || resp.Status.Certificate != "" ||
+		len(resp.Status.Conditions) != 1 || resp.Status.Conditions[0].Reason != "SigningFailed" {
+		t.Errorf("status = %d, response = %s", rec.Code, rec.Body)
 	}
 }
