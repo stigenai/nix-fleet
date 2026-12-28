@@ -3,6 +3,7 @@ package pki
 import (
 	"context"
 	"fmt"
+	"log"
 	"os"
 	"time"
 
@@ -66,6 +67,10 @@ func (d *Deployer) IsEnabled() bool {
 func (d *Deployer) Deploy(ctx context.Context, client *ssh.Client, host *inventory.Host) *DeployResult {
 	result := &DeployResult{
 		Host: host.Name,
+	}
+	if err := CheckPathName("host name", host.Name); err != nil {
+		result.Error = err.Error()
+		return result
 	}
 
 	// Read CA certificate
@@ -158,6 +163,10 @@ func (d *Deployer) CheckRenewalNeeded(ctx context.Context, daysThreshold int) ([
 
 	var needsRenewal []*RenewalInfo
 	for _, hostname := range hosts {
+		if err := CheckPathName("host name", hostname); err != nil {
+			log.Printf("Warning: skip PKI renewal: %v", err)
+			continue
+		}
 		info, err := d.store.GetCertInfo(hostname)
 		if err != nil {
 			continue

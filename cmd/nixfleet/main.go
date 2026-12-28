@@ -4774,6 +4774,11 @@ Examples:
 			failedCount := 0
 
 			for _, host := range hosts {
+				if err := pki.CheckPathName("host name", host.Name); err != nil {
+					fmt.Printf("Warning: skip PKI deploy: %v\n", err)
+					failedCount++
+					continue
+				}
 				fmt.Printf("%s:\n", host.Name)
 
 				client, err := pool.GetWithUser(ctx, host.Addr, host.SSHPort, host.SSHUser)
