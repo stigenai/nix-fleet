@@ -14,11 +14,12 @@ import (
 
 func TestAutoRenewCertsWarnsAboutUnreadableCert(t *testing.T) {
 	dir := t.TempDir()
-	h1 := filepath.Join(dir, "hosts", "h1")
+	const hostname = "one\ntwo"
+	h1 := filepath.Join(dir, "hosts", hostname)
 	if err := os.MkdirAll(h1, 0700); err != nil {
 		t.Fatal(err)
 	}
-	if err := os.WriteFile(filepath.Join(h1, "host.crt"), []byte("x"), 0600); err != nil {
+	if err := os.WriteFile(filepath.Join(h1, "host.key.age"), []byte("x"), 0600); err != nil {
 		t.Fatal(err)
 	}
 	var warnings bytes.Buffer
@@ -30,7 +31,7 @@ func TestAutoRenewCertsWarnsAboutUnreadableCert(t *testing.T) {
 	if err := p.autoRenewCerts(context.Background(), nil); err != nil {
 		t.Fatal(err)
 	}
-	if !strings.Contains(warnings.String(), `"h1": `) {
-		t.Errorf("warnings = %q, want one that names h1", warnings.String())
+	if !strings.Contains(warnings.String(), `"one\ntwo": `) || strings.Contains(warnings.String(), hostname) {
+		t.Errorf("warnings = %q, want only the quoted host name", warnings.String())
 	}
 }

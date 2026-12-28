@@ -212,7 +212,8 @@ func TestPKIRenewUnreadableCert(t *testing.T) {
 				if out, err := runCLI(t, "pki", "issue", "h2", "--pki-dir", dir, "--recipient", "age1x"); err != nil {
 					t.Fatalf("%v\n%s", err, out)
 				}
-				h1 := filepath.Join(dir, "hosts", "h1")
+				const hostname = "h1\nextra"
+				h1 := filepath.Join(dir, "hosts", hostname)
 				if err := os.Mkdir(h1, 0700); err != nil {
 					t.Fatal(err)
 				}
@@ -229,9 +230,12 @@ func TestPKIRenewUnreadableCert(t *testing.T) {
 
 				out, err := runCLI(t, args...)
 
-				named := err != nil && strings.Contains(err.Error(), `"h1": `)
-				if named != tc.bad {
-					t.Errorf("error = %v, want an error that names h1: %v", err, tc.bad)
+				if tc.bad {
+					if err == nil || !strings.Contains(err.Error(), `"h1\nextra": `) || strings.Contains(err.Error(), hostname) {
+						t.Errorf("error = %q, want only the quoted host name", err)
+					}
+				} else if err != nil {
+					t.Errorf("error = %v, want nil", err)
 				}
 				due := days == "400"
 				if got := strings.Contains("\n"+out, "\nh2: "); got != due {
