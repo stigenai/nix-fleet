@@ -148,6 +148,7 @@ func TestHostFailures(t *testing.T) {
 		{"Hold", "ubuntu", hold, "apt-mark hold", nil, ""},
 		{"Unhold", "ubuntu", unhold, "apt-mark unhold", nil, ""},
 		{"Cache", "ubuntu", cacheArgs, "nixfleet-cache.conf", nil, ""},
+		{"Cache/darwin restart", "darwin", cacheArgs, "launchctl kickstart", nil, ""},
 		{"SecretsDeploy", "ubuntu", []string{"secrets", "deploy"}, "echo ok", [][2]string{{"echo ok", "ok\n"}}, ""},
 		{"DriftCheck", "ubuntu", []string{"drift", "check"}, "then cat ", nil, ""},
 		{"DriftFix", "ubuntu", []string{"drift", "fix"}, "then cat ", nil, ""},
@@ -235,6 +236,69 @@ func TestHostFailures(t *testing.T) {
 		out, _, err := run(t, nil, "ubuntu", []string{"h1"}, nil, []string{"os-update", "policy", "--set", "nope"})
 		if err == nil {
 			t.Fatalf("no error\n%s", out)
+		}
+	})
+
+	t.Run("lost connection", func(t *testing.T) {
+		for _, tt := range []struct {
+			base string
+			args []string
+			part string
+		}{
+			{"darwin", cacheArgs, "launchctl kickstart"},
+			{"ubuntu", []string{"secrets", "deploy"}, "echo ok"},
+		} {
+			out, _, err := run(t, nil, tt.base, []string{"h1"}, [][2]string{{tt.part, dropReply}}, tt.args)
+			wantFailed(t, out, err, "1 host(s) failed")
+		}
+	})
+
+	t.Run("SecretsDeploy/unexpected output", func(t *testing.T) {
+		out, _, err := run(t, nil, "ubuntu", []string{"h1"}, [][2]string{{"echo ok", "no\n"}}, []string{"secrets", "deploy"})
+		wantFailed(t, out, err, "1 host(s) failed")
+	})
+
+	t.Run("Apply/cleanup", func(t *testing.T) {
+		out, commands, err := run(t, []string{"shutdown -r"}, "ubuntu", []string{"h1"}, rebootRequired, apply)
+		wantFailed(t, out, err, "1 host(s) failed")
+		if count(commands, "apt-get autoremove") != 1 {
+			t.Fatalf("no cleanup after a failed reboot request: %q", commands)
+		}
+		out, _, err = run(t, []string{"apt-get autoremove"}, "ubuntu", []string{"h1"}, nil, append(slices.Clone(apply), "--verbose"))
+		if err != nil || !strings.Contains(out, "Cleanup warning") {
+			t.Fatalf("cleanup warning: %v\n%s", err, out)
+		}
+	})
+
+	t.Run("drift probe", func(t *testing.T) {
+		for _, tt := range []struct {
+			name  string
+			fail  []string
+			reply [2]string
+		}{
+			{"stat exit status", []string{"stat "}, [2]string{}},
+			{"stat lost", nil, [2]string{"stat ", dropReply}},
+			{"stat output", nil, [2]string{"stat ", "\n"}},
+			{"hash lost", nil, [2]string{"sha256sum ", dropReply}},
+		} {
+			for _, verb := range []string{"check", "fix"} {
+				t.Run(tt.name+"/"+verb, func(t *testing.T) {
+					replies := permissionDrift(t, "/etc/x")
+					if tt.reply[0] != "" {
+						replies = append([][2]string{tt.reply}, replies...)
+					}
+					out, commands, err := run(t, tt.fail, "ubuntu", []string{"h1"}, replies, []string{"drift", verb})
+					wantFailed(t, out, err, "1 host(s) failed")
+					if count(commands, "chmod") != 0 || count(commands, "NIXFLEET_STATE") != 0 ||
+						strings.Contains(out, "DRIFT DETECTED") || strings.Contains(out, "No drift") {
+						t.Fatalf("sent %q\n%s", commands, out)
+					}
+				})
+			}
+		}
+		out, _, err := run(t, []string{"sha256sum "}, "ubuntu", []string{"h1"}, permissionDrift(t, "/etc/x"), []string{"drift", "check"})
+		if err != nil || !strings.Contains(out, "/etc/x: missing") {
+			t.Fatalf("absent file: %v\n%s", err, out)
 		}
 	})
 

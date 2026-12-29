@@ -120,6 +120,9 @@ func fakeHost(t *testing.T, fail ...string) (string, func() []string) {
 							break
 						}
 					}
+					if reply == dropReply {
+						return
+					}
 					_, _ = io.WriteString(channel, reply)
 					var status uint32
 					if slices.ContainsFunc(fail, func(part string) bool { return strings.Contains(command, part) }) {
@@ -171,6 +174,9 @@ func fakeHost(t *testing.T, fail ...string) (string, func() []string) {
 		return got
 	}
 }
+
+// dropReply closes the channel with no exit status: a transport failure.
+const dropReply = "\x00drop"
 
 // fakeReplies holds {command part, reply} pairs that replace fakeReply.
 var fakeReplies [][2]string
