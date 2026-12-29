@@ -498,15 +498,30 @@ func (m *Manager) FixDrift(ctx context.Context, client Execer, drift DriftResult
 
 	// Fix permissions
 	chmodCmd := fmt.Sprintf("chmod %s %s", drift.Expected.Mode, drift.Path)
-	if _, err := client.ExecSudo(ctx, chmodCmd); err != nil {
+	if err := execFix(ctx, client, chmodCmd); err != nil {
 		return fmt.Errorf("fixing mode: %w", err)
 	}
 
 	chownCmd := fmt.Sprintf("chown %s:%s %s", drift.Expected.Owner, drift.Expected.Group, drift.Path)
-	if _, err := client.ExecSudo(ctx, chownCmd); err != nil {
+	if err := execFix(ctx, client, chownCmd); err != nil {
 		return fmt.Errorf("fixing ownership: %w", err)
 	}
 
+	return nil
+}
+
+// execFix runs one repair command and fails on a non-zero remote exit status.
+func execFix(ctx context.Context, client Execer, cmd string) error {
+	result, err := client.ExecSudo(ctx, cmd)
+	if err != nil {
+		return err
+	}
+	if result == nil {
+		return fmt.Errorf("no result")
+	}
+	if result.ExitCode != 0 {
+		return fmt.Errorf("exit status %d: %s", result.ExitCode, strings.TrimSpace(result.Stderr))
+	}
 	return nil
 }
 

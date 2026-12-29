@@ -2937,11 +2937,12 @@ func driftCheckCmd() *cobra.Command {
 
 			fmt.Printf("Checking drift on %d host(s)...\n\n", len(hosts))
 
-			totalDrift := 0
+			totalDrift, failedHosts := 0, 0
 			for _, host := range hosts {
 				client, err := pool.GetWithUser(ctx, host.Addr, host.SSHPort, host.SSHUser)
 				if err != nil {
 					fmt.Printf("%s: connection failed - %v\n", host.Name, err)
+					failedHosts++
 					continue
 				}
 
@@ -2949,6 +2950,7 @@ func driftCheckCmd() *cobra.Command {
 				hostState, err := stateMgr.ReadState(ctx, client)
 				if err != nil {
 					fmt.Printf("%s: failed to read state - %v\n", host.Name, err)
+					failedHosts++
 					continue
 				}
 
@@ -2961,6 +2963,7 @@ func driftCheckCmd() *cobra.Command {
 				results, err := stateMgr.CheckDrift(ctx, client, hostState.ManagedFiles)
 				if err != nil {
 					fmt.Printf("%s: drift check failed - %v\n", host.Name, err)
+					failedHosts++
 					continue
 				}
 
@@ -3015,10 +3018,13 @@ func driftCheckCmd() *cobra.Command {
 			if totalDrift > 0 {
 				fmt.Printf("Total: %d file(s) with drift detected\n", totalDrift)
 				fmt.Println("Run 'nixfleet drift fix' to remediate drift")
-			} else {
+			} else if failedHosts == 0 {
 				fmt.Println("No drift detected across all hosts")
 			}
 
+			if failedHosts > 0 {
+				return fmt.Errorf("%d host(s) failed drift check", failedHosts)
+			}
 			return nil
 		},
 	}
@@ -3053,10 +3059,12 @@ a full re-apply is recommended as file contents come from the Nix store.`,
 
 			fmt.Printf("Fixing drift on %d host(s)...\n\n", len(hosts))
 
+			failedHosts := 0
 			for _, host := range hosts {
 				client, err := pool.GetWithUser(ctx, host.Addr, host.SSHPort, host.SSHUser)
 				if err != nil {
 					fmt.Printf("%s: connection failed - %v\n", host.Name, err)
+					failedHosts++
 					continue
 				}
 
@@ -3064,6 +3072,7 @@ a full re-apply is recommended as file contents come from the Nix store.`,
 				hostState, err := stateMgr.ReadState(ctx, client)
 				if err != nil {
 					fmt.Printf("%s: failed to read state - %v\n", host.Name, err)
+					failedHosts++
 					continue
 				}
 
@@ -3076,6 +3085,7 @@ a full re-apply is recommended as file contents come from the Nix store.`,
 				results, err := stateMgr.CheckDrift(ctx, client, hostState.ManagedFiles)
 				if err != nil {
 					fmt.Printf("%s: drift check failed - %v\n", host.Name, err)
+					failedHosts++
 					continue
 				}
 
@@ -3097,6 +3107,7 @@ a full re-apply is recommended as file contents come from the Nix store.`,
 				// Fix drift
 				fixed := 0
 				skipped := 0
+				var failedFiles []string
 				for _, r := range results {
 					if !r.HasDrift() {
 						continue
@@ -3123,6 +3134,7 @@ a full re-apply is recommended as file contents come from the Nix store.`,
 					if r.Status == state.DriftStatusPermissionsChanged {
 						if err := stateMgr.FixDrift(ctx, client, r, nil); err != nil {
 							fmt.Printf("%s: failed to fix %s - %v\n", host.Name, r.Path, err)
+							failedFiles = append(failedFiles, r.Path)
 							continue
 						}
 						fmt.Printf("%s: fixed permissions on %s\n", host.Name, r.Path)
@@ -3134,15 +3146,18 @@ a full re-apply is recommended as file contents come from the Nix store.`,
 					continue
 				}
 
-				if fixed > 0 || skipped > 0 {
+				if len(failedFiles) > 0 {
+					failedHosts++
+					fmt.Printf("%s: %d fixed, %d require re-apply, %d failed\n", host.Name, fixed, skipped, len(failedFiles))
+				} else if fixed > 0 || skipped > 0 {
 					fmt.Printf("%s: %d fixed, %d require re-apply\n", host.Name, fixed, skipped)
 				} else {
 					fmt.Printf("%s: no drift to fix\n", host.Name)
 				}
 
 				// Update state
-				hostState.DriftDetected = skipped > 0
-				hostState.DriftFiles = nil
+				hostState.DriftDetected = skipped > 0 || len(failedFiles) > 0
+				hostState.DriftFiles = failedFiles
 				for _, r := range results {
 					if r.Status == state.DriftStatusContentChanged || r.Status == state.DriftStatusMissing {
 						hostState.DriftFiles = append(hostState.DriftFiles, r.Path)
@@ -3156,6 +3171,9 @@ a full re-apply is recommended as file contents come from the Nix store.`,
 				fmt.Println()
 			}
 
+			if failedHosts > 0 {
+				return fmt.Errorf("%d host(s) failed drift fix", failedHosts)
+			}
 			return nil
 		},
 	}
