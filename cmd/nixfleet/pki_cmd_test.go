@@ -303,7 +303,9 @@ func TestPKIChainCollision(t *testing.T) {
 		setup [][]string
 		write []string
 	}{
-		{"renew", [][]string{{"issue", "h1"}, {"issue", "h1", "--name", "host.chain"}}, []string{"renew", "h1", "--force", "--recipient", "age1x"}},
+		{"renew", [][]string{{"issue", "h1"}, {"issue", "h1", "--name", "host.chain"}, {"issue", "h1", "--name", "host.chain"}}, []string{"renew", "h1", "--force", "--recipient", "age1x"}},
+		{"default issue", [][]string{{"issue", "h1", "--name", "host.chain"}, {"init-intermediate", "--recipient", "age1x"}}, []string{"issue", "h1"}},
+		{"named issue without chain", [][]string{{"issue", "h1", "--name", "web.chain"}}, []string{"issue", "h1", "--name", "web"}},
 		{"replace chain", [][]string{{"issue", "h1", "--name", "web.chain"}, {"init-intermediate", "--recipient", "age1x"}}, []string{"issue", "h1", "--name", "web"}},
 		{"replace with named leaf", [][]string{{"init-intermediate", "--recipient", "age1x"}, {"issue", "h1"}}, []string{"issue", "h1", "--name", "host.chain"}},
 	} {

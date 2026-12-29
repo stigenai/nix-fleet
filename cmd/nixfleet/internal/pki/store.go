@@ -197,6 +197,7 @@ func certFileName(hostname, certName string) (string, error) {
 // SaveHostCert saves a host certificate and encrypted private key
 // Supports named certificates: secrets/pki/hosts/{hostname}/{name}.crt
 // If the certificate includes a chain (from intermediate CA), saves it as {name}.chain.crt
+// A chain path must not overlap a separate named certificate.
 func (s *Store) SaveHostCert(cert *IssuedCert) error {
 	certName, err := certFileName(cert.Hostname, cert.Name)
 	if err != nil {
@@ -208,13 +209,24 @@ func (s *Store) SaveHostCert(cert *IssuedCert) error {
 		return fmt.Errorf("creating host directory: %w", err)
 	}
 
+	chainName := certName + ".chain.crt"
+	if _, err := os.Lstat(filepath.Join(hostDir, certName+".chain.key.age")); !os.IsNotExist(err) {
+		return fmt.Errorf("certificate chain conflict: %q may belong to a named certificate", chainName)
+	}
+	keyName := certName + ".key.age"
+	if strings.HasSuffix(strings.ToLower(certName), ".chain") {
+		_, keyErr := os.Lstat(filepath.Join(hostDir, keyName))
+		if _, certErr := os.Lstat(filepath.Join(hostDir, certName+".crt")); keyErr != nil && !os.IsNotExist(certErr) {
+			return fmt.Errorf("certificate chain conflict: %q may be a chain file", certName+".crt")
+		}
+	}
+
 	stage, err := os.MkdirTemp(hostDir, ".pki-")
 	if err != nil {
 		return fmt.Errorf("create host staging directory: %w", err)
 	}
 	defer func() { _ = os.RemoveAll(stage) }()
 
-	keyName := certName + ".key.age"
 	keyPath := filepath.Join(stage, keyName)
 	if err := s.encryptAndSave(cert.KeyPEM, keyPath); err != nil {
 		return fmt.Errorf("encrypting host private key: %w", err)
@@ -228,7 +240,6 @@ func (s *Store) SaveHostCert(cert *IssuedCert) error {
 		return fmt.Errorf("write staged host certificate: %w", err)
 	}
 	if len(cert.ChainPEM) > 0 {
-		chainName := certName + ".chain.crt"
 		if err := os.WriteFile(filepath.Join(stage, chainName), cert.ChainPEM, 0644); err != nil {
 			return fmt.Errorf("write staged certificate chain: %w", err)
 		}
@@ -242,7 +253,7 @@ func (s *Store) SaveHostCert(cert *IssuedCert) error {
 		}
 	}
 	if len(cert.ChainPEM) == 0 {
-		if err := os.Remove(filepath.Join(hostDir, certName+".chain.crt")); err != nil && !os.IsNotExist(err) {
+		if err := os.Remove(filepath.Join(hostDir, chainName)); err != nil && !os.IsNotExist(err) {
 			return fmt.Errorf("remove old certificate chain: %w", err)
 		}
 	}
