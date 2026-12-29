@@ -2012,18 +2012,29 @@ Only reboots hosts that have the reboot-required flag set, unless --force is use
 			orchestrator := reboot.NewOrchestrator(config)
 			limiter := reboot.NewConcurrencyLimiter(maxConcurrent)
 
+			success := 0
+			failed := 0
+			result := func() error {
+				if failed > 0 {
+					return fmt.Errorf("reboot now failed on %d host(s)", failed)
+				}
+				return nil
+			}
+
 			// First check which hosts need reboot
 			var hostsToReboot []*inventory.Host
 			for _, host := range hosts {
 				client, err := pool.GetWithUser(ctx, host.Addr, host.SSHPort, host.SSHUser)
 				if err != nil {
 					fmt.Printf("%s: connection failed - %v\n", host.Name, err)
+					failed++
 					continue
 				}
 
 				status, err := orchestrator.CheckRebootRequired(ctx, client, host.Base)
 				if err != nil {
 					fmt.Printf("%s: check failed - %v\n", host.Name, err)
+					failed++
 					continue
 				}
 
@@ -2034,7 +2045,7 @@ Only reboots hosts that have the reboot-required flag set, unless --force is use
 
 			if len(hostsToReboot) == 0 {
 				fmt.Println("No hosts require reboot")
-				return nil
+				return result()
 			}
 
 			if dryRun {
@@ -2042,13 +2053,10 @@ Only reboots hosts that have the reboot-required flag set, unless --force is use
 				for _, h := range hostsToReboot {
 					fmt.Printf("  - %s (%s)\n", h.Name, h.Addr)
 				}
-				return nil
+				return result()
 			}
 
 			fmt.Printf("Rebooting %d host(s) (max %d concurrent)...\n\n", len(hostsToReboot), maxConcurrent)
-
-			success := 0
-			failed := 0
 
 			for _, host := range hostsToReboot {
 				if err := limiter.Acquire(ctx); err != nil {
@@ -2078,10 +2086,16 @@ Only reboots hosts that have the reboot-required flag set, unless --force is use
 				}
 
 				// Run post-reboot hook if host came back
-				client, err = pool.GetWithUser(ctx, host.Addr, port, host.SSHUser)
-				if err == nil {
-					if err := orchestrator.RunPostRebootHook(ctx, client); err != nil {
-						fmt.Printf("  Post-reboot hook failed: %v\n", err)
+				if postHook != "" {
+					client, err = pool.GetWithUser(ctx, host.Addr, port, host.SSHUser)
+					if err == nil {
+						err = orchestrator.RunPostRebootHook(ctx, client)
+					}
+					if err != nil {
+						fmt.Printf("  Host is back, but the post-reboot hook failed: %v\n", err)
+						failed++
+						limiter.Release()
+						continue
 					}
 				}
 
@@ -2091,7 +2105,7 @@ Only reboots hosts that have the reboot-required flag set, unless --force is use
 			}
 
 			fmt.Printf("\nSummary: %d rebooted, %d failed\n", success, failed)
-			return nil
+			return result()
 		},
 	}
 
