@@ -252,6 +252,38 @@ func TestPKIRenewUnreadableCert(t *testing.T) {
 	}
 }
 
+func TestPKIRenewUnreadableCertDanglingLinks(t *testing.T) {
+	for _, tc := range []struct {
+		name  string
+		links []string
+	}{
+		{"certificate", []string{"host.crt"}},
+		{"key", []string{"host.key.age"}},
+		{"both", []string{"host.crt", "host.key.age"}},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			dir := pkiDir(t)
+			hostDir := filepath.Join(dir, "hosts", "h1")
+			if err := os.MkdirAll(hostDir, 0700); err != nil {
+				t.Fatal(err)
+			}
+			for _, link := range tc.links {
+				if err := os.Symlink("absent", filepath.Join(hostDir, link)); err != nil {
+					t.Fatal(err)
+				}
+			}
+			args := []string{"pki", "renew", "--pki-dir", dir}
+			if pkiRenewCmd().Flags().Lookup("recipient") != nil {
+				args = append(args, "--recipient", "age1x")
+			}
+			out, err := runCLI(t, args...)
+			if err == nil || !strings.Contains(err.Error(), `"h1": `) {
+				t.Errorf("error = %v, want unreadable h1; output = %q", err, out)
+			}
+		})
+	}
+}
+
 func TestPKIRenewUnreadableCertMultipleHosts(t *testing.T) {
 	dir := pkiDir(t)
 	for _, host := range []string{"h1", "h3"} {
