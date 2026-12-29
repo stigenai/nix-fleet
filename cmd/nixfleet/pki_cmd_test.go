@@ -297,6 +297,42 @@ func TestPKIInstallTimerPathPolicy(t *testing.T) {
 	}
 }
 
+func TestPKIChainCollision(t *testing.T) {
+	for _, tc := range []struct {
+		name  string
+		setup [][]string
+		write []string
+	}{
+		{"renew", [][]string{{"issue", "h1"}, {"issue", "h1", "--name", "host.chain"}}, []string{"renew", "h1", "--force", "--recipient", "age1x"}},
+		{"replace chain", [][]string{{"issue", "h1", "--name", "web.chain"}, {"init-intermediate", "--recipient", "age1x"}}, []string{"issue", "h1", "--name", "web"}},
+		{"replace with named leaf", [][]string{{"init-intermediate", "--recipient", "age1x"}, {"issue", "h1"}}, []string{"issue", "h1", "--name", "host.chain"}},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			dir := pkiDir(t)
+			config := pkiConfig(t, "")
+			run := func(args []string) (string, error) {
+				if args[0] == "issue" {
+					args = append(args, "--config", config)
+				}
+				return runCLI(t, append(append([]string{"pki"}, args...), "--pki-dir", dir)...)
+			}
+			for _, args := range tc.setup {
+				if out, err := run(args); err != nil {
+					t.Fatalf("setup: %v\n%s", err, out)
+				}
+			}
+			before := fileTree(t, dir)
+			out, err := run(tc.write)
+			if err == nil || !strings.Contains(out+err.Error(), "certificate chain conflict") {
+				t.Errorf("expected chain conflict: %v\n%s", err, out)
+			}
+			if !maps.Equal(fileTree(t, dir), before) {
+				t.Error("PKI files changed after conflict")
+			}
+		})
+	}
+}
+
 func pkiDir(t *testing.T) string {
 	t.Helper()
 	// rootCmd() resets the global flags that a run leaves set.
