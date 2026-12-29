@@ -14,6 +14,9 @@ import (
 	"gopkg.in/yaml.v3"
 )
 
+// testHash and otherHash have the length of a sha256sum digest.
+var testHash, otherHash = strings.Repeat("0123456789abcdef", 4), strings.Repeat("f", 64)
+
 const testImage = "ghcr.io/stigenai/k0s-kairos/base:v4.9.2@sha256:0000000000000000000000000000000000000000000000000000000000000000"
 
 // failureInventory writes the named hosts, all of one base. "bad" refuses the
@@ -90,7 +93,7 @@ func permissionDrift(t *testing.T, paths ...string) [][2]string {
 	files := map[string]state.FileState{}
 	replies := [][2]string{}
 	for _, p := range paths {
-		files[p] = state.FileState{Path: p, Hash: "0123456789abcdef0123", Mode: "644", Owner: "root", Group: "root"}
+		files[p] = state.FileState{Path: p, Hash: testHash, Mode: "644", Owner: "root", Group: "root"}
 	}
 	doc, err := json.Marshal(map[string]any{"managed_files": files})
 	if err != nil {
@@ -98,7 +101,7 @@ func permissionDrift(t *testing.T, paths ...string) [][2]string {
 	}
 	return append(replies,
 		[2]string{"then cat ", string(doc)},
-		[2]string{"sha256sum ", "0123456789abcdef0123  f\n"},
+		[2]string{"sha256sum ", testHash + "  f\n"},
 		[2]string{"stat ", "600 root root\n"})
 }
 
@@ -350,20 +353,24 @@ func TestHostFailures(t *testing.T) {
 	fix := []string{"drift", "fix"}
 	t.Run("drift summaries", func(t *testing.T) {
 		clean := append([][2]string{{"stat ", "644 root root\n"}}, permissionDrift(t, "/etc/x")...)
-		changed := append([][2]string{{"sha256sum ", "ffffffffffffffffffff  f\n"}}, clean...)
+		changed := append([][2]string{{"sha256sum ", otherHash + "  f\n"}}, clean...)
 		for _, tt := range []struct {
 			args    []string
 			replies [][2]string
 			want    string
+			drifted []string // paths in the saved state
 		}{
-			{[]string{"drift", "check"}, clean, "No drift detected across all hosts"},
-			{fix, clean, "h1: no drift to fix"},
-			{fix, changed, "h1: 0 fixed, 1 require re-apply"},
-			{fix, permissionDrift(t, "/etc/x"), "h1: 1 fixed, 0 require re-apply"},
+			{[]string{"drift", "check"}, clean, "No drift detected across all hosts", nil},
+			{fix, clean, "h1: no drift to fix", nil},
+			{fix, changed, "h1: 0 fixed, 1 require re-apply", []string{"/etc/x"}},
+			{fix, permissionDrift(t, "/etc/x"), "h1: 1 fixed, 0 require re-apply", nil},
 		} {
-			out, _, err := run(t, nil, "ubuntu", []string{"h1"}, tt.replies, tt.args)
+			out, commands, err := run(t, nil, "ubuntu", []string{"h1"}, tt.replies, tt.args)
 			if err != nil || !strings.Contains(out, tt.want) {
 				t.Fatalf("want %q: %v\n%s", tt.want, err, out)
+			}
+			if hs := writtenState(t, commands); hs.DriftDetected != (tt.drifted != nil) || !slices.Equal(hs.DriftFiles, tt.drifted) {
+				t.Fatalf("%q: state: %v %q", tt.want, hs.DriftDetected, hs.DriftFiles)
 			}
 		}
 	})
