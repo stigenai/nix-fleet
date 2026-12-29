@@ -68,8 +68,13 @@ func (d *Deployer) IsEnabled() bool {
 	return d.store.CAExists()
 }
 
+type deployExecer interface {
+	fileExecer
+	trustExecer
+}
+
 // Deploy deploys PKI to a single host
-func (d *Deployer) Deploy(ctx context.Context, client *ssh.Client, host *inventory.Host) *DeployResult {
+func (d *Deployer) Deploy(ctx context.Context, client deployExecer, host *inventory.Host) *DeployResult {
 	result := &DeployResult{
 		Host: host.Name,
 	}
