@@ -289,6 +289,9 @@ func TestHostFailures(t *testing.T) {
 					}
 					out, commands, err := run(t, tt.fail, "ubuntu", []string{"h1"}, replies, []string{"drift", verb})
 					wantFailed(t, out, err, "1 host(s) failed")
+					if strings.HasSuffix(tt.name, "lost") && strings.Contains(out, "no mode and owner") {
+						t.Fatalf("the cause is lost:\n%s", out)
+					}
 					if count(commands, "chmod") != 0 || count(commands, "NIXFLEET_STATE") != 0 ||
 						strings.Contains(out, "DRIFT DETECTED") || strings.Contains(out, "No drift") {
 						t.Fatalf("sent %q\n%s", commands, out)
