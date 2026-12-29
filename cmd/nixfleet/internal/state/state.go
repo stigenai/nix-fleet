@@ -410,7 +410,11 @@ func (m *Manager) CheckDrift(ctx context.Context, client Execer, expectedFiles m
 			hashCmd = fmt.Sprintf("if command -v sha256sum >/dev/null; then sha256sum %s; else shasum -a 256 %s; fi", ssh.ShellQuote(path), ssh.ShellQuote(path))
 		}
 		hashResult, err := client.Exec(ctx, hashCmd)
-		if err != nil || hashResult == nil || hashResult.ExitCode != 0 {
+		if err != nil {
+			// The probe did not run. That does not show that the file is absent.
+			return nil, fmt.Errorf("hashing %s: %w", path, err)
+		}
+		if hashResult == nil || hashResult.ExitCode != 0 {
 			result.Status = DriftStatusMissing
 			results = append(results, result)
 			continue
@@ -434,14 +438,19 @@ func (m *Manager) CheckDrift(ctx context.Context, client Execer, expectedFiles m
 			statCmd = fmt.Sprintf("stat -L -c '%%a %%U %%G' %s 2>/dev/null || stat -L -f '%%Lp %%Su %%Sg' %s 2>/dev/null", ssh.ShellQuote(path), ssh.ShellQuote(path))
 		}
 		statResult, err := client.Exec(ctx, statCmd)
-		if err == nil && statResult != nil && statResult.ExitCode == 0 {
-			parts := strings.Fields(statResult.Stdout)
-			if len(parts) >= 3 {
-				result.Actual.Mode = parts[0]
-				result.Actual.Owner = parts[1]
-				result.Actual.Group = parts[2]
-			}
+		if err != nil {
+			return nil, fmt.Errorf("stat %s: %w", path, err)
 		}
+		var parts []string
+		if statResult != nil && statResult.ExitCode == 0 {
+			parts = strings.Fields(statResult.Stdout)
+		}
+		if len(parts) < 3 {
+			return nil, fmt.Errorf("stat %s: no mode and owner", path)
+		}
+		result.Actual.Mode = parts[0]
+		result.Actual.Owner = parts[1]
+		result.Actual.Group = parts[2]
 
 		// Compare
 		if currentHash != expected.Hash {
