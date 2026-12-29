@@ -171,7 +171,7 @@ func TestHostFailures(t *testing.T) {
 				t.Fatalf("the good host got no %q: %q\n%s", tt.fail, commands, out)
 			}
 
-			out, commands, _ = run(t, []string{tt.fail}, tt.base, []string{"h1"}, tt.replies, tt.args)
+			_, commands, _ = run(t, []string{tt.fail}, tt.base, []string{"h1"}, tt.replies, tt.args)
 			one := count(commands, tt.fail)
 
 			// The failed operation on one host does not stop the next host.
