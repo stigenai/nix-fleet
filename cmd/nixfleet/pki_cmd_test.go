@@ -256,7 +256,7 @@ func TestPKIRenewUnreadableCertMultipleHosts(t *testing.T) {
 	dir := pkiDir(t)
 	for _, host := range []string{"h1", "h3"} {
 		hostDir := filepath.Join(dir, "hosts", host)
-		if err := os.Mkdir(hostDir, 0700); err != nil {
+		if err := os.MkdirAll(hostDir, 0700); err != nil {
 			t.Fatal(err)
 		}
 		if err := os.WriteFile(filepath.Join(hostDir, "host.crt"), []byte("x"), 0600); err != nil {
