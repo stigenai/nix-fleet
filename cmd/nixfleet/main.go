@@ -3426,6 +3426,14 @@ With home-manager:
 				return fmt.Errorf("--repo is required")
 			}
 
+			defaults := pullmode.DefaultConfig()
+			if interval == "" {
+				interval = defaults.Interval
+			}
+			if err := pullmode.ValidateInterval(interval); err != nil {
+				return err
+			}
+
 			_, hosts, err := loadInventoryAndHosts(ctx)
 			if err != nil {
 				return err
@@ -3435,7 +3443,6 @@ With home-manager:
 				return fmt.Errorf("no hosts selected")
 			}
 
-			defaults := pullmode.DefaultConfig()
 			config := pullmode.Config{
 				RepoURL:             repoURL,
 				Branch:              branch,
@@ -3461,10 +3468,6 @@ With home-manager:
 			if config.AgeKeyPath == "" {
 				config.AgeKeyPath = defaults.AgeKeyPath
 			}
-			if config.Interval == "" {
-				config.Interval = defaults.Interval
-			}
-
 			// Configure home-manager if user is specified
 			if hmUser != "" {
 				config.HomeManager = &pullmode.HomeManagerConfig{
@@ -3794,6 +3797,14 @@ Example:
 		RunE: func(cmd *cobra.Command, args []string) error {
 			ctx := cmd.Context()
 
+			defaults := pullmode.DefaultConfig()
+			if interval == "" {
+				interval = defaults.Interval
+			}
+			if err := pullmode.ValidateInterval(interval); err != nil {
+				return err
+			}
+
 			_, hosts, err := loadInventoryAndHosts(ctx)
 			if err != nil {
 				return err
@@ -3907,7 +3918,6 @@ Example:
 						return fmt.Errorf("SSH connection failed: %w", err)
 					}
 
-					defaults := pullmode.DefaultConfig()
 					pmConfig := pullmode.Config{
 						RepoURL:     repoURL,
 						Branch:      branch,
@@ -3921,10 +3931,6 @@ Example:
 					if pmConfig.Branch == "" {
 						pmConfig.Branch = defaults.Branch
 					}
-					if pmConfig.Interval == "" {
-						pmConfig.Interval = defaults.Interval
-					}
-
 					installer := pullmode.NewInstaller()
 					if err := installer.Install(ctx, client, pmConfig); err != nil {
 						return fmt.Errorf("pull mode installation failed: %w", err)
