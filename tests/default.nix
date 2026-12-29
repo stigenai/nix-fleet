@@ -896,6 +896,20 @@ in
         hasSubstring controller "test ! -e /var/lib/k0s/containerd && zfs create -o mountpoint=/var/lib/k0s/containerd";
       "a controller gets the pod volumes on scratch, away from etcd" =
         hasSubstring controller "zfs create -o mountpoint=/var/lib/k0s/kubelet/pods scratch/pods";
+      "a list of one disk has no mirror" = hasSubstring (pool (ubuntuConfig [
+        ../modules/hyperscale.nix
+        ../modules/k0s.nix
+        {
+          nixfleet.modules.hyperscale = {
+            enable = true;
+            scratchForController = true;
+            scratchMirrors = [
+              [ "/dev/disk/by-id/nvme-A" ]
+              [ "/dev/disk/by-id/nvme-B" ]
+            ];
+          };
+        }
+      ])) "scratch none /dev/disk/by-id/nvme-A /dev/disk/by-id/nvme-B";
       "scratch gets TRIM" = hasSubstring controller "zpool set autotrim=on scratch";
       "only throwaway data skips disk flushes" =
         hasSubstring controller "zfs set sync=disabled scratch/pods"
