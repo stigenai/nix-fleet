@@ -92,8 +92,13 @@ func (d *Deployer) Deploy(ctx context.Context, client deployExecer, host *invent
 
 	// Create PKI directory
 	mkdirCmd := fmt.Sprintf("sudo mkdir -p %s && sudo chmod 755 %s", d.config.DestDir, d.config.DestDir)
-	if _, err := client.Exec(ctx, mkdirCmd); err != nil {
+	setupResult, err := client.Exec(ctx, mkdirCmd)
+	if err != nil {
 		result.Error = fmt.Sprintf("creating directory: %v", err)
+		return result
+	}
+	if setupResult.ExitCode != 0 {
+		result.Error = fmt.Sprintf("creating directory: remote exit status %d", setupResult.ExitCode)
 		return result
 	}
 

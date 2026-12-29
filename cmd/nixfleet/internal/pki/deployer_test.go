@@ -79,8 +79,8 @@ func TestDeployDirectorySetup(t *testing.T) {
 		err     error
 		wantErr string
 	}{
-		{"exit1", &ssh.ExecResult{ExitCode: 1}, nil, "creating directory: exit code 1"},
-		{"exit42", &ssh.ExecResult{ExitCode: 42}, nil, "creating directory: exit code 42"},
+		{"exit1", &ssh.ExecResult{ExitCode: 1}, nil, "creating directory: remote exit status 1"},
+		{"exit42", &ssh.ExecResult{ExitCode: 42}, nil, "creating directory: remote exit status 42"},
 		{"transport", nil, errors.New("transport failed"), "creating directory: transport failed"},
 		{"success", &ssh.ExecResult{}, nil, ""},
 	} {
