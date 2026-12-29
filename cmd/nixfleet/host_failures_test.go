@@ -148,6 +148,7 @@ func TestHostFailures(t *testing.T) {
 		{"Hold", "ubuntu", hold, "apt-mark hold", nil, ""},
 		{"Unhold", "ubuntu", unhold, "apt-mark unhold", nil, ""},
 		{"Cache", "ubuntu", cacheArgs, "nixfleet-cache.conf", nil, ""},
+		{"SecretsDeploy", "ubuntu", []string{"secrets", "deploy"}, "echo ok", [][2]string{{"echo ok", "ok\n"}}, ""},
 		{"DriftCheck", "ubuntu", []string{"drift", "check"}, "then cat ", nil, ""},
 		{"DriftFix", "ubuntu", []string{"drift", "fix"}, "then cat ", nil, ""},
 	} {

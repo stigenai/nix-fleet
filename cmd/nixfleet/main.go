@@ -2421,22 +2421,30 @@ func secretsDeployCmd() *cobra.Command {
 			fmt.Printf("Note: Secret definitions should be in host config (nixfleet.secrets)\n")
 			fmt.Printf("Secrets directory: %s\n\n", secretsDir)
 
+			failed := 0
 			for _, host := range hosts {
 				client, err := pool.GetWithUser(ctx, host.Addr, host.SSHPort, host.SSHUser)
 				if err != nil {
 					fmt.Printf("%s: connection failed - %v\n", host.Name, err)
+					failed++
 					continue
 				}
 
 				// For now, just verify connectivity
 				// Full implementation would read secrets config from the host's nixfleet config
-				result, _ := client.Exec(ctx, "echo ok")
-				if result != nil && result.Stdout == "ok\n" {
+				result, err := client.Exec(ctx, "echo ok")
+				if err != nil || result.ExitCode != 0 || result.Stdout != "ok\n" {
+					fmt.Printf("%s: connection check failed\n", host.Name)
+					failed++
+				} else {
 					fmt.Printf("%s: ready (secrets would be deployed here)\n", host.Name)
 				}
 				_ = mgr // Use manager when secrets config is loaded
 			}
 
+			if failed > 0 {
+				return fmt.Errorf("%d host(s) failed secrets deploy", failed)
+			}
 			return nil
 		},
 	}
