@@ -308,6 +308,7 @@ func TestPKIChainCollision(t *testing.T) {
 		{"named issue without chain", [][]string{{"issue", "h1", "--name", "web.chain"}}, []string{"issue", "h1", "--name", "web"}},
 		{"replace chain", [][]string{{"issue", "h1", "--name", "web.chain"}, {"init-intermediate", "--recipient", "age1x"}}, []string{"issue", "h1", "--name", "web"}},
 		{"replace with named leaf", [][]string{{"init-intermediate", "--recipient", "age1x"}, {"issue", "h1"}}, []string{"issue", "h1", "--name", "host.chain"}},
+		{"replace with mixed-case named leaf", [][]string{{"init-intermediate", "--recipient", "age1x"}, {"issue", "h1"}}, []string{"issue", "h1", "--name", "host.CHAIN"}},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			dir := pkiDir(t)
@@ -321,6 +322,12 @@ func TestPKIChainCollision(t *testing.T) {
 			for _, args := range tc.setup {
 				if out, err := run(args); err != nil {
 					t.Fatalf("setup: %v\n%s", err, out)
+				}
+			}
+			if tc.name == "replace with mixed-case named leaf" {
+				hostDir := filepath.Join(dir, "hosts", "h1")
+				if err := os.Rename(filepath.Join(hostDir, "host.chain.crt"), filepath.Join(hostDir, "host.CHAIN.crt")); err != nil {
+					t.Fatal(err)
 				}
 			}
 			before := fileTree(t, dir)
