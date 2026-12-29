@@ -205,8 +205,14 @@ func TestHostFailures(t *testing.T) {
 		}{
 			{[]string{"os-update", "apply"}, rebootRequired},
 			{apply, nil},
+			// A Kairos rollback always needs a reboot, so only the flag can be absent.
+			{[]string{"os-update", "rollback", "--yes", "--to", testImage}, nil},
 		} {
-			out, commands, err := run(t, []string{"shutdown -r"}, "ubuntu", []string{"h1"}, tt.replies, tt.args)
+			base := "ubuntu"
+			if tt.args[1] == "rollback" {
+				base = "kairos"
+			}
+			out, commands, err := run(t, []string{"shutdown -r"}, base, []string{"h1"}, tt.replies, tt.args)
 			if err != nil || count(commands, "shutdown -r") != 0 {
 				t.Fatalf("%q: %v %q\n%s", tt.args, err, commands, out)
 			}
