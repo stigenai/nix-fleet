@@ -113,7 +113,14 @@ func fakeHost(t *testing.T, fail ...string) (string, func() []string) {
 					mu.Unlock()
 					_ = req.Reply(true, nil)
 					_, _ = io.Copy(io.Discard, channel) // the client must finish its stdin
-					_, _ = io.WriteString(channel, fakeReply(command))
+					reply := fakeReply(command)
+					for _, r := range fakeReplies {
+						if strings.Contains(command, r[0]) {
+							reply = r[1]
+							break
+						}
+					}
+					_, _ = io.WriteString(channel, reply)
 					var status uint32
 					if slices.ContainsFunc(fail, func(part string) bool { return strings.Contains(command, part) }) {
 						status = 1
@@ -164,6 +171,9 @@ func fakeHost(t *testing.T, fail ...string) (string, func() []string) {
 		return got
 	}
 }
+
+// fakeReplies holds {command part, reply} pairs that replace fakeReply.
+var fakeReplies [][2]string
 
 // fakeReply answers as an Ubuntu 24.04 host that has one missing managed file.
 func fakeReply(command string) string {
