@@ -1,16 +1,33 @@
 package pki
 
-import "fmt"
+import (
+	"fmt"
+	"regexp"
+)
 
-// SystemdService returns the systemd service unit content
-func SystemdService(nixfleetPath, configFile, pkiDir string, identities []string) string {
+var systemdServicePath = regexp.MustCompile(`^/[A-Za-z0-9/._+@=:-]*$`)
+
+// SystemdService returns the service unit if all paths contain only supported characters.
+func SystemdService(nixfleetPath, configFile, pkiDir string, identities []string) (string, error) {
+	if !systemdServicePath.MatchString(nixfleetPath) {
+		return "", fmt.Errorf("unsupported executable path %q", nixfleetPath)
+	}
+	if !systemdServicePath.MatchString(pkiDir) {
+		return "", fmt.Errorf("unsupported --pki-dir path %q", pkiDir)
+	}
 	identityArgs := ""
 	for _, id := range identities {
+		if !systemdServicePath.MatchString(id) {
+			return "", fmt.Errorf("unsupported --identity path %q", id)
+		}
 		identityArgs += fmt.Sprintf(" --identity %s", id)
 	}
 
 	configArg := ""
 	if configFile != "" {
+		if !systemdServicePath.MatchString(configFile) {
+			return "", fmt.Errorf("unsupported --config path %q", configFile)
+		}
 		configArg = fmt.Sprintf(" --config %s", configFile)
 	}
 
@@ -32,7 +49,7 @@ ReadWritePaths=%s
 
 [Install]
 WantedBy=multi-user.target
-`, nixfleetPath, pkiDir, identityArgs, configArg, pkiDir)
+`, nixfleetPath, pkiDir, identityArgs, configArg, pkiDir), nil
 }
 
 // SystemdTimer returns the systemd timer unit content

@@ -214,7 +214,8 @@ func TestPKIInstallTimerPathPolicy(t *testing.T) {
 	reject := func(t *testing.T, field string, args ...string) {
 		t.Helper()
 		out, err := run(t, args...)
-		if err == nil || !strings.Contains(err.Error(), field) || out != "" {
+		if err == nil || !strings.Contains(err.Error(), field) ||
+			strings.Contains(out, "=== DRY RUN") || strings.Contains(out, "[Unit]") || strings.Contains(out, "[Timer]") {
 			t.Errorf("want %s error and no preview, got %v, %q", field, err, out)
 		}
 	}
