@@ -334,13 +334,33 @@ func TestHostFailures(t *testing.T) {
 	t.Run("DriftCheck/drift alone", func(t *testing.T) {
 		for _, fail := range [][]string{nil, {"NIXFLEET_STATE"}} {
 			out, _, err := run(t, fail, "ubuntu", []string{"h1"}, permissionDrift(t, "/etc/x"), []string{"drift", "check"})
-			if err != nil || !strings.Contains(out, "DRIFT DETECTED") {
+			if err != nil || !strings.Contains(out, "DRIFT DETECTED") || !strings.Contains(out, "Total: 1 file(s) with drift") {
 				t.Fatalf("%q: %v\n%s", fail, err, out)
 			}
 		}
 	})
 
 	fix := []string{"drift", "fix"}
+	t.Run("drift summaries", func(t *testing.T) {
+		clean := append([][2]string{{"stat ", "644 root root\n"}}, permissionDrift(t, "/etc/x")...)
+		changed := append([][2]string{{"sha256sum ", "ffffffffffffffffffff  f\n"}}, clean...)
+		for _, tt := range []struct {
+			args    []string
+			replies [][2]string
+			want    string
+		}{
+			{[]string{"drift", "check"}, clean, "No drift detected across all hosts"},
+			{fix, clean, "h1: no drift to fix"},
+			{fix, changed, "h1: 0 fixed, 1 require re-apply"},
+			{fix, permissionDrift(t, "/etc/x"), "h1: 1 fixed, 0 require re-apply"},
+		} {
+			out, _, err := run(t, nil, "ubuntu", []string{"h1"}, tt.replies, tt.args)
+			if err != nil || !strings.Contains(out, tt.want) {
+				t.Fatalf("want %q: %v\n%s", tt.want, err, out)
+			}
+		}
+	})
+
 	for _, step := range []string{`chmod 644 '\''/etc/x'\''`, `chown root:root '\''/etc/x'\''`} {
 		t.Run("DriftFix/"+step, func(t *testing.T) {
 			replies := permissionDrift(t, "/etc/x", "/etc/y")
