@@ -433,7 +433,8 @@ func (m *Manager) CheckDrift(ctx context.Context, client Execer, expectedFiles m
 		result.Actual.Hash = currentHash
 
 		// Get current permissions
-		statCmd := fmt.Sprintf("stat -c '%%a %%U %%G' %s 2>/dev/null", path)
+		// macOS stat has no -c. Neither form here follows a symlink.
+		statCmd := fmt.Sprintf("stat -c '%%a %%U %%G' %s 2>/dev/null || stat -f '%%Lp %%Su %%Sg' %s 2>/dev/null", path, path)
 		if expected.FollowSymlink {
 			statCmd = fmt.Sprintf("stat -L -c '%%a %%U %%G' %s 2>/dev/null || stat -L -f '%%Lp %%Su %%Sg' %s 2>/dev/null", ssh.ShellQuote(path), ssh.ShellQuote(path))
 		}
