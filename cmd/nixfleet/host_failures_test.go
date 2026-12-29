@@ -325,7 +325,7 @@ func TestHostFailures(t *testing.T) {
 			if err != nil || !strings.Contains(out, "/etc/x") || count(commands, "stat -L") != 0 {
 				t.Fatalf("%s: %v %q\n%s", verb, err, commands, out)
 			}
-			if verb == "fix" && count(commands, "chmod 644 /etc/x") != 1 {
+			if verb == "fix" && count(commands, `chmod 644 '\''/etc/x'\''`) != 1 {
 				t.Fatalf("no repair: %q\n%s", commands, out)
 			}
 		}
@@ -341,7 +341,7 @@ func TestHostFailures(t *testing.T) {
 	})
 
 	fix := []string{"drift", "fix"}
-	for _, step := range []string{"chmod 644 /etc/x", "chown root:root /etc/x"} {
+	for _, step := range []string{`chmod 644 '\''/etc/x'\''`, `chown root:root '\''/etc/x'\''`} {
 		t.Run("DriftFix/"+step, func(t *testing.T) {
 			replies := permissionDrift(t, "/etc/x", "/etc/y")
 			out, commands, err := run(t, []string{step}, "ubuntu", []string{"h1"}, replies, fix)
@@ -350,7 +350,7 @@ func TestHostFailures(t *testing.T) {
 				!strings.Contains(out, "failed to fix /etc/x") || !strings.Contains(out, "fixed permissions on /etc/y") {
 				t.Fatalf("output:\n%s", out)
 			}
-			if strings.HasPrefix(step, "chmod") && count(commands, "chown root:root /etc/x") != 0 {
+			if strings.HasPrefix(step, "chmod") && count(commands, `chown root:root '\''/etc/x'\''`) != 0 {
 				t.Fatalf("chown after a failed chmod: %q", commands)
 			}
 			if hs := writtenState(t, commands); !hs.DriftDetected || !slices.Equal(hs.DriftFiles, []string{"/etc/x"}) {
@@ -362,7 +362,7 @@ func TestHostFailures(t *testing.T) {
 	t.Run("DriftFix/two files, one host", func(t *testing.T) {
 		out, commands, err := run(t, []string{"chmod 644 "}, "ubuntu", []string{"h1"}, permissionDrift(t, "/etc/x", "/etc/y"), fix)
 		wantFailed(t, out, err, "1 host(s) failed")
-		if count(commands, "chmod 644 /etc/") != 2 || strings.Contains(out, "no drift") {
+		if count(commands, `chmod 644 '\''/etc/`) != 2 || strings.Contains(out, "no drift") {
 			t.Fatalf("sent %q\n%s", commands, out)
 		}
 		if hs := writtenState(t, commands); !hs.DriftDetected || len(hs.DriftFiles) != 2 {
