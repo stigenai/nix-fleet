@@ -191,6 +191,117 @@ func TestPKIFlagsWinOverConfig(t *testing.T) {
 
 // pkiDir makes a CA in a new directory. A fake age copies the data, so the
 // test does not need the real program.
+func TestPKIInstallTimerPathPolicy(t *testing.T) {
+	t.Cleanup(func() { rootCmd() })
+	cwd := t.TempDir()
+	t.Chdir(cwd)
+	fakeBin := t.TempDir()
+	marker := filepath.Join(fakeBin, "called")
+	if err := os.WriteFile(filepath.Join(fakeBin, "systemctl"), []byte("#!/bin/sh\ntouch \"$SYSTEMCTL_MARKER\"\n"), 0755); err != nil {
+		t.Fatal(err)
+	}
+	t.Setenv("SYSTEMCTL_MARKER", marker)
+	t.Setenv("PATH", fakeBin+string(os.PathListSeparator)+os.Getenv("PATH"))
+	t.Cleanup(func() {
+		if _, err := os.Stat(marker); !os.IsNotExist(err) {
+			t.Errorf("systemctl marker must be absent: %v", err)
+		}
+	})
+	run := func(t *testing.T, args ...string) (string, error) {
+		t.Helper()
+		return runCLI(t, append([]string{"pki", "install-timer", "--dry-run"}, args...)...)
+	}
+	reject := func(t *testing.T, field string, args ...string) {
+		t.Helper()
+		out, err := run(t, args...)
+		if err == nil || !strings.Contains(err.Error(), field) ||
+			strings.Contains(out, "=== DRY RUN") || strings.Contains(out, "[Unit]") || strings.Contains(out, "[Timer]") {
+			t.Errorf("want %s error and no preview, got %v, %q", field, err, out)
+		}
+	}
+	for _, field := range []string{"pki-dir", "identity", "config"} {
+		t.Run(field, func(t *testing.T) {
+			for _, path := range []string{"/p ki", "/a'", "/a\"", "/a\\b", "/a%n", "/a$B", "/a,b", "/a\tb", "/a\rb", "/a\nUser=nobody", "/a\x00", "/é"} {
+				reject(t, field, "--"+field, path)
+			}
+		})
+	}
+	t.Run("empty required paths", func(t *testing.T) {
+		reject(t, "pki-dir", "--pki-dir=")
+		reject(t, "identity", "--identity=")
+	})
+	t.Run("repeated identities", func(t *testing.T) {
+		reject(t, "identity", "--identity", "/first", "--identity", "/bad path")
+		reject(t, "identity", "--identity", `"/a,b"`)
+	})
+	t.Run("current directory", func(t *testing.T) {
+		dir := filepath.Join(cwd, "bad cwd")
+		if err := os.Mkdir(dir, 0700); err != nil {
+			t.Fatal(err)
+		}
+		t.Chdir(dir)
+		reject(t, "pki-dir")
+	})
+	executable, err := os.Executable()
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, tc := range []struct {
+		name, dir, config string
+		args, identities  []string
+	}{
+		{name: "default", dir: filepath.Join(cwd, "secrets/pki"), args: []string{"--config="}},
+		{name: "relative", dir: filepath.Join(cwd, "pki"), args: []string{"--pki-dir", "./pki", "--identity", "first", "--identity", "/second"}, identities: []string{filepath.Join(cwd, "first"), "/second"}},
+		{name: "punctuation", dir: "/srv/pki-1.0+test@a=b:c", args: []string{"--pki-dir", "/srv/pki-1.0+test@a=b:c"}},
+		{name: "config", dir: filepath.Join(cwd, "secrets/pki"), args: []string{"--config", "pki.yaml"}, config: filepath.Join(cwd, "pki.yaml")},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			out, err := run(t, tc.args...)
+			if err != nil {
+				t.Fatal(err)
+			}
+			wantExec := executable + " pki renew --pki-dir " + tc.dir
+			for _, id := range tc.identities {
+				wantExec += " --identity " + id
+			}
+			if tc.config != "" {
+				wantExec += " --config " + tc.config
+			}
+			var execLines, writeLines []string
+			for _, line := range strings.Split(out, "\n") {
+				if value, ok := strings.CutPrefix(line, "ExecStart="); ok {
+					execLines = append(execLines, value)
+				}
+				if value, ok := strings.CutPrefix(line, "ReadWritePaths="); ok {
+					writeLines = append(writeLines, value)
+				}
+			}
+			if !slices.Equal(execLines, []string{wantExec}) || !slices.Equal(writeLines, []string{tc.dir}) {
+				t.Fatalf("ExecStart %q, want %q; ReadWritePaths %q, want %q", execLines, wantExec, writeLines, tc.dir)
+			}
+			if tc.config != "" {
+				return
+			}
+			words := strings.Split(execLines[0], " ")
+			if words[0] != executable || words[1] != "pki" || words[2] != "renew" {
+				t.Fatalf("unexpected command: %q", words)
+			}
+			renew := pkiRenewCmd()
+			if err := renew.ParseFlags(words[3:]); err != nil {
+				t.Fatal(err)
+			}
+			dir, err := renew.Flags().GetString("pki-dir")
+			if err != nil || dir != tc.dir {
+				t.Errorf("renew pki-dir = %q, %v; want %q", dir, err, tc.dir)
+			}
+			ids, err := renew.Flags().GetStringSlice("identity")
+			if err != nil || !slices.Equal(ids, tc.identities) || renew.Flags().NArg() != 0 {
+				t.Errorf("renew identity = %q, %v; want %q and no hosts, got %q", ids, err, tc.identities, renew.Flags().Args())
+			}
+		})
+	}
+}
+
 func pkiDir(t *testing.T) string {
 	t.Helper()
 	// rootCmd() resets the global flags that a run leaves set.
