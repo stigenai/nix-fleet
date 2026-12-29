@@ -69,8 +69,13 @@ func (d *Deployer) IsEnabled() bool {
 	return d.store.CAExists()
 }
 
+type deployExecer interface {
+	fileExecer
+	trustExecer
+}
+
 // Deploy deploys PKI to a single host
-func (d *Deployer) Deploy(ctx context.Context, client *ssh.Client, host *inventory.Host) *DeployResult {
+func (d *Deployer) Deploy(ctx context.Context, client deployExecer, host *inventory.Host) *DeployResult {
 	result := &DeployResult{
 		Host: host.Name,
 	}
@@ -88,8 +93,13 @@ func (d *Deployer) Deploy(ctx context.Context, client *ssh.Client, host *invento
 
 	// Create PKI directory
 	mkdirCmd := fmt.Sprintf("sudo mkdir -p %s && sudo chmod 755 %s", d.config.DestDir, d.config.DestDir)
-	if _, err := client.Exec(ctx, mkdirCmd); err != nil {
+	setupResult, err := client.Exec(ctx, mkdirCmd)
+	if err != nil {
 		result.Error = fmt.Sprintf("creating directory: %v", err)
+		return result
+	}
+	if setupResult.ExitCode != 0 {
+		result.Error = fmt.Sprintf("creating directory: remote exit status %d", setupResult.ExitCode)
 		return result
 	}
 

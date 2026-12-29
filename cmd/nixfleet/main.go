@@ -5495,6 +5495,9 @@ Examples:
 			}
 
 			// Get absolute path to pki dir
+			if pkiDir == "" {
+				return fmt.Errorf("--pki-dir must not be empty")
+			}
 			absPkiDir, err := filepath.Abs(pkiDir)
 			if err != nil {
 				return fmt.Errorf("getting absolute pki dir: %w", err)
@@ -5503,6 +5506,9 @@ Examples:
 			// Resolve identity file paths
 			var absIdentities []string
 			for _, id := range identities {
+				if id == "" {
+					return fmt.Errorf("--identity must not be empty")
+				}
 				absID, err := filepath.Abs(id)
 				if err != nil {
 					return fmt.Errorf("resolving identity path %s: %w", id, err)
@@ -5511,7 +5517,10 @@ Examples:
 			}
 
 			// Generate systemd units
-			serviceContent := pki.SystemdService(nixfleetPath, absPkiDir, absIdentities, recipients)
+			serviceContent, err := pki.SystemdService(nixfleetPath, absPkiDir, absIdentities, recipients)
+			if err != nil {
+				return err
+			}
 			timerContent := pki.SystemdTimer(schedule)
 
 			servicePath, timerPath := pki.SystemdUnitPaths(unitName)
@@ -5572,7 +5581,7 @@ Examples:
 	}
 
 	cmd.Flags().StringVar(&pkiDir, "pki-dir", "secrets/pki", "Directory for PKI files")
-	cmd.Flags().StringSliceVar(&identities, "identity", nil, "Age identity files for decryption")
+	cmd.Flags().StringArrayVar(&identities, "identity", nil, "Age identity file for decryption (one path per flag)")
 	cmd.Flags().StringArrayVarP(&recipients, "recipient", "r", nil, "Age public recipient for encryption (repeat for each recipient)")
 	cmd.Flags().StringVar(&schedule, "schedule", "daily", "Timer schedule (systemd calendar format)")
 	cmd.Flags().StringVar(&unitName, "unit-name", "nixfleet-pki-renew", "Name for systemd units")
