@@ -171,6 +171,16 @@ func TestHostFailures(t *testing.T) {
 				t.Fatalf("the good host got no %q: %q\n%s", tt.fail, commands, out)
 			}
 
+			out, commands, _ = run(t, []string{tt.fail}, tt.base, []string{"h1"}, tt.replies, tt.args)
+			one := count(commands, tt.fail)
+
+			// The failed operation on one host does not stop the next host.
+			out, commands, err = run(t, []string{tt.fail}, tt.base, []string{"h1", "h2"}, tt.replies, tt.args)
+			wantFailed(t, out, err, "2 host(s) failed")
+			if count(commands, tt.fail) != 2*one {
+				t.Fatalf("want %q %d times: %q\n%s", tt.fail, 2*one, commands, out)
+			}
+
 			if out, _, err := run(t, nil, tt.base, []string{"h1"}, tt.replies, tt.args); err != nil {
 				t.Fatalf("success: %v\n%s", err, out)
 			}
@@ -302,6 +312,20 @@ func TestHostFailures(t *testing.T) {
 		out, _, err := run(t, []string{"sha256sum "}, "ubuntu", []string{"h1"}, permissionDrift(t, "/etc/x"), []string{"drift", "check"})
 		if err != nil || !strings.Contains(out, "/etc/x: missing") {
 			t.Fatalf("absent file: %v\n%s", err, out)
+		}
+	})
+
+	// macOS stat has no -c. Only a command with the BSD form gets a mode.
+	t.Run("drift on macOS stat", func(t *testing.T) {
+		for _, verb := range []string{"check", "fix"} {
+			replies := append([][2]string{{"stat -f ", "600 root root\n"}, {"stat ", "\n"}}, permissionDrift(t, "/etc/x")...)
+			out, commands, err := run(t, nil, "darwin", []string{"h1"}, replies, []string{"drift", verb})
+			if err != nil || !strings.Contains(out, "/etc/x") || count(commands, "stat -L") != 0 {
+				t.Fatalf("%s: %v %q\n%s", verb, err, commands, out)
+			}
+			if verb == "fix" && count(commands, "chmod 644 /etc/x") != 1 {
+				t.Fatalf("no repair: %q\n%s", commands, out)
+			}
 		}
 	})
 
