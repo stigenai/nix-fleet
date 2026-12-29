@@ -252,6 +252,27 @@ func TestPKIRenewUnreadableCert(t *testing.T) {
 	}
 }
 
+func TestPKIRenewUnreadableCertMultipleHosts(t *testing.T) {
+	dir := pkiDir(t)
+	for _, host := range []string{"h1", "h3"} {
+		hostDir := filepath.Join(dir, "hosts", host)
+		if err := os.Mkdir(hostDir, 0700); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.WriteFile(filepath.Join(hostDir, "host.crt"), []byte("x"), 0600); err != nil {
+			t.Fatal(err)
+		}
+	}
+	args := []string{"pki", "renew", "--pki-dir", dir}
+	if pkiRenewCmd().Flags().Lookup("recipient") != nil {
+		args = append(args, "--recipient", "age1x")
+	}
+	_, err := runCLI(t, args...)
+	if err == nil || !strings.Contains(err.Error(), `"h1": `) || !strings.Contains(err.Error(), `"h3": `) {
+		t.Fatalf("error = %q, want both quoted host names", err)
+	}
+}
+
 // pkiDir makes a CA in a new directory. A fake age copies the data, so the
 // test does not need the real program.
 func pkiDir(t *testing.T) string {
