@@ -7,9 +7,11 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"slices"
 	"strings"
 	"testing"
 
+	"github.com/nixfleet/nixfleet/internal/inventory"
 	"github.com/nixfleet/nixfleet/internal/ssh"
 )
 
@@ -27,6 +29,82 @@ func (e *fileExecutor) Exec(_ context.Context, command string) (*ssh.ExecResult,
 func (e *fileExecutor) ExecSudoStdin(_ context.Context, command string, input []byte) (*ssh.ExecResult, error) {
 	e.command, e.input = command, input
 	return &e.result, e.err
+}
+
+func TestDeployRejectsInvalidHostName(t *testing.T) {
+	d := NewDeployer(&DeployConfig{PKIDir: t.TempDir()})
+	result := d.Deploy(context.Background(), nil, &inventory.Host{Name: `a\b`})
+	if result.Success || !strings.Contains(result.Error, `invalid host name "a\\b"`) {
+		t.Fatalf("deploy = %+v, want an invalid host name error", result)
+	}
+}
+
+type directorySetupExecutor struct {
+	setupResult *ssh.ExecResult
+	setupErr    error
+	commands    []string
+	upload      fileExecutor
+}
+
+func (e *directorySetupExecutor) Exec(_ context.Context, command string) (*ssh.ExecResult, error) {
+	e.commands = append(e.commands, command)
+	if len(e.commands) == 1 {
+		return e.setupResult, e.setupErr
+	}
+	return &ssh.ExecResult{}, nil
+}
+
+func (e *directorySetupExecutor) ExecSudoStdin(ctx context.Context, command string, input []byte) (*ssh.ExecResult, error) {
+	e.commands = append(e.commands, "upload")
+	return e.upload.ExecSudoStdin(ctx, command, input)
+}
+
+func TestDeployDirectorySetup(t *testing.T) {
+	const setup = "sudo mkdir -p /etc/nixfleet/pki && sudo chmod 755 /etc/nixfleet/pki"
+	const certificate = "synthetic CA certificate"
+	config := DefaultDeployConfig()
+	config.PKIDir = t.TempDir()
+	config.CAOnly = true
+	caDir := filepath.Join(config.PKIDir, "ca")
+	if err := os.Mkdir(caDir, 0700); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(caDir, "root.crt"), []byte(certificate), 0600); err != nil {
+		t.Fatal(err)
+	}
+
+	for _, tc := range []struct {
+		name    string
+		result  *ssh.ExecResult
+		err     error
+		wantErr string
+	}{
+		{"exit1", &ssh.ExecResult{ExitCode: 1}, nil, "creating directory: remote exit status 1"},
+		{"exit42", &ssh.ExecResult{ExitCode: 42}, nil, "creating directory: remote exit status 42"},
+		{"transport", nil, errors.New("transport failed"), "creating directory: transport failed"},
+		{"success", &ssh.ExecResult{}, nil, ""},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			config.TrustSystem = tc.wantErr != ""
+			client := &directorySetupExecutor{setupResult: tc.result, setupErr: tc.err}
+			result := NewDeployer(config).Deploy(context.Background(), client, &inventory.Host{Name: "h1", Base: "ubuntu"})
+			wantSuccess := tc.wantErr == ""
+			if result.Error != tc.wantErr || result.Success != wantSuccess || result.CADeployed != wantSuccess ||
+				result.CertDeployed || result.KeyDeployed || result.TrustUpdated {
+				t.Errorf("deploy = %+v, want success and CA deployed = %t, error = %q", result, wantSuccess, tc.wantErr)
+			}
+			wantCommands := []string{setup}
+			if wantSuccess {
+				wantCommands = append(wantCommands, "upload")
+				if string(client.upload.input) != certificate || !strings.Contains(client.upload.command, "'/etc/nixfleet/pki/ca.crt'") {
+					t.Errorf("want the CA fixture uploaded to ca.crt")
+				}
+			}
+			if !slices.Equal(client.commands, wantCommands) {
+				t.Errorf("SSH calls = %q, want %q", client.commands, wantCommands)
+			}
+		})
+	}
 }
 
 func TestDeployFileContentPrivateStdin(t *testing.T) {

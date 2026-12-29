@@ -271,6 +271,55 @@ let
 
 in
 {
+  llm-inference-rocm-probe =
+    let
+      fakeLlama = pkgs.writeShellScript "fake-llama-server" ''
+        test "$1" = --list-devices || exit 2
+        printf 'Available devices:\n  %s: Test device\n' "$TEST_DEVICE"
+      '';
+      units =
+        (ubuntuConfig [
+          ../modules/llm-inference.nix
+          {
+            nixfleet.modules.llmInference = {
+              enable = true;
+              startStaggerSec = 5;
+              services.cpu = {
+                model = "/test.gguf";
+                port = 8080;
+                gpuLayers = 0;
+              };
+              services.gpu = {
+                model = "/test.gguf";
+                port = 8081;
+                gpuLayers = 1;
+                binary = "${fakeLlama}";
+              };
+            };
+          }
+        ]).systemd.units;
+      gpu = units."llama-rocm-gpu.service".text;
+      cpu = units."llama-rocm-cpu.service".text;
+      prefix = "ExecStartPre=:/bin/bash ";
+      probes = lib.filter (lib.hasPrefix prefix) (lib.splitString "\n" gpu);
+      probe = lib.removePrefix prefix (lib.head probes);
+    in
+    assert lib.assertMsg (builtins.length probes == 1) "GPU unit must have one ROCm probe";
+    assert occursBefore gpu "ExecStartPre=/bin/sleep 5\n" prefix;
+    assert occursBefore gpu prefix "ExecStart=";
+    assert !hasSubstring cpu "--list-devices";
+    pkgs.runCommand "check-llm-inference-rocm-probe" { } ''
+      # ponytail: Skip retry delays here. Use a host test to check retry time.
+      sleep() { :; }
+      export -f sleep
+      TEST_DEVICE=ROCm0 ${pkgs.bash}/bin/bash ${probe}
+      if TEST_DEVICE=Vulkan0 ${pkgs.bash}/bin/bash ${probe}; then
+        echo "The ROCm probe accepted a Vulkan device" >&2
+        exit 1
+      fi
+      touch "$out"
+    '';
+
   deployment-identity = mkCheck "deployment-identity" {
     "activation records authoritative closure identity" = hasSubstring (ubuntuActivation
       [ ]

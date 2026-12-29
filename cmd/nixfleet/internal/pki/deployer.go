@@ -2,8 +2,14 @@ package pki
 
 import (
 	"context"
+	"crypto/x509"
+	"encoding/pem"
+	"errors"
 	"fmt"
+	"io/fs"
+	"log"
 	"os"
+	"slices"
 	"time"
 
 	"github.com/nixfleet/nixfleet/internal/inventory"
@@ -62,10 +68,19 @@ func (d *Deployer) IsEnabled() bool {
 	return d.store.CAExists()
 }
 
+type deployExecer interface {
+	fileExecer
+	trustExecer
+}
+
 // Deploy deploys PKI to a single host
-func (d *Deployer) Deploy(ctx context.Context, client *ssh.Client, host *inventory.Host) *DeployResult {
+func (d *Deployer) Deploy(ctx context.Context, client deployExecer, host *inventory.Host) *DeployResult {
 	result := &DeployResult{
 		Host: host.Name,
+	}
+	if err := CheckPathName("host name", host.Name); err != nil {
+		result.Error = err.Error()
+		return result
 	}
 
 	// Read CA certificate
@@ -77,8 +92,13 @@ func (d *Deployer) Deploy(ctx context.Context, client *ssh.Client, host *invento
 
 	// Create PKI directory
 	mkdirCmd := fmt.Sprintf("sudo mkdir -p %s && sudo chmod 755 %s", d.config.DestDir, d.config.DestDir)
-	if _, err := client.Exec(ctx, mkdirCmd); err != nil {
+	setupResult, err := client.Exec(ctx, mkdirCmd)
+	if err != nil {
 		result.Error = fmt.Sprintf("creating directory: %v", err)
+		return result
+	}
+	if setupResult.ExitCode != 0 {
+		result.Error = fmt.Sprintf("creating directory: remote exit status %d", setupResult.ExitCode)
 		return result
 	}
 
@@ -158,6 +178,10 @@ func (d *Deployer) CheckRenewalNeeded(ctx context.Context, daysThreshold int) ([
 
 	var needsRenewal []*RenewalInfo
 	for _, hostname := range hosts {
+		if err := CheckPathName("host name", hostname); err != nil {
+			log.Printf("Warning: skip PKI renewal: %v", err)
+			continue
+		}
 		info, err := d.store.GetCertInfo(hostname)
 		if err != nil {
 			continue
@@ -175,20 +199,43 @@ func (d *Deployer) CheckRenewalNeeded(ctx context.Context, daysThreshold int) ([
 	return needsRenewal, nil
 }
 
-// RenewCert renews a host certificate
+// RenewCert renews a host certificate. Empty sans or a zero validity keep the
+// value of the old certificate, which the fleet CA must have signed.
 func (d *Deployer) RenewCert(ctx context.Context, hostname string, sans []string, validity time.Duration) (*IssuedCert, error) {
+	if err := CheckPathName("host name", hostname); err != nil {
+		return nil, err
+	}
+
 	// Load CA
 	ca, err := d.store.LoadCA(ctx)
 	if err != nil {
 		return nil, fmt.Errorf("loading CA: %w", err)
 	}
 
-	// Get existing cert info to preserve SANs if not specified
-	if len(sans) == 0 {
-		existingInfo, err := d.store.GetCertInfo(hostname)
-		if err == nil {
-			sans = existingInfo.SANs
+	if len(sans) == 0 || validity == 0 {
+		old, err := d.trustedCertInfo(ca, hostname)
+		switch {
+		// With an explicit lifetime, a new host has no value to keep.
+		case errors.Is(err, fs.ErrNotExist) && validity != 0:
+		case err != nil:
+			return nil, fmt.Errorf("reading the old certificate (if it is not correct, use pki issue): %w", err)
+		default:
+			if len(sans) == 0 {
+				sans = old.SANs
+				// IssueCert adds the host name as the first DNS name. Remove only
+				// that entry, because an equal IP address can follow it.
+				if i := slices.Index(sans, hostname); i >= 0 {
+					sans = slices.Delete(sans, i, i+1)
+				}
+			}
+			if validity == 0 {
+				validity = old.NotAfter.Sub(old.NotBefore)
+			}
 		}
+	}
+	// IssueCert changes 0 to 365 days, so refuse it here.
+	if validity <= 0 {
+		return nil, fmt.Errorf("certificate lifetime %v is not positive", validity)
 	}
 
 	// Issue new certificate
@@ -211,6 +258,50 @@ func (d *Deployer) RenewCert(ctx context.Context, hostname string, sans []string
 	return cert, nil
 }
 
+// trustedCertInfo reads the old certificate of a host. A writer of the PKI
+// directory can change that file, so the root CA or its intermediate must have
+// signed it. It can be expired.
+func (d *Deployer) trustedCertInfo(ca *CA, hostname string) (*CertInfo, error) {
+	certPEM, err := os.ReadFile(d.store.GetHostCertPath(hostname))
+	if err != nil {
+		return nil, err
+	}
+	cert, err := decodeCertificatePEM(certPEM)
+	if err != nil {
+		return nil, err
+	}
+	// A CA certificate or the certificate of a different host is also signed.
+	if cert.IsCA || cert.Subject.CommonName != hostname {
+		return nil, fmt.Errorf("not a host certificate of %s", hostname)
+	}
+	if cert.CheckSignatureFrom(ca.Certificate) != nil {
+		interPEM, err := os.ReadFile(d.store.GetIntermediateCertPath())
+		if err != nil {
+			// Use %v: with %w, RenewCert reads this as a missing old certificate.
+			return nil, fmt.Errorf("the root CA did not sign it, and no intermediate CA is readable: %v", err)
+		}
+		inter, err := decodeCertificatePEM(interPEM)
+		if err != nil {
+			return nil, fmt.Errorf("intermediate CA: %w", err)
+		}
+		if err := inter.CheckSignatureFrom(ca.Certificate); err != nil {
+			return nil, fmt.Errorf("the root CA did not sign the intermediate CA: %w", err)
+		}
+		if err := cert.CheckSignatureFrom(inter); err != nil {
+			return nil, fmt.Errorf("the fleet CA did not sign it: %w", err)
+		}
+	}
+	return ParseCertInfo(certPEM)
+}
+
+func decodeCertificatePEM(certPEM []byte) (*x509.Certificate, error) {
+	block, _ := pem.Decode(certPEM)
+	if block == nil {
+		return nil, errors.New("failed to decode PEM")
+	}
+	return x509.ParseCertificate(block.Bytes)
+}
+
 // RenewalInfo contains information about a certificate needing renewal
 type RenewalInfo struct {
 	Hostname string
@@ -220,6 +311,10 @@ type RenewalInfo struct {
 
 // RevokeCert marks a certificate as revoked (adds to CRL)
 func (d *Deployer) RevokeCert(ctx context.Context, hostname string) error {
+	if err := CheckPathName("host name", hostname); err != nil {
+		return err
+	}
+
 	// For now, we implement revocation by removing the certificate
 	// A full implementation would maintain a CRL
 	certPath := d.store.GetHostCertPath(hostname)

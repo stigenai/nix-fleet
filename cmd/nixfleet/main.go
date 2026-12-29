@@ -4381,6 +4381,18 @@ Examples:
 				hostnames = []string{args[0]}
 			}
 
+			// Check each name before the first write, so a refusal changes no file.
+			if certName != "" {
+				if err := pki.CheckPathName("certificate name", certName); err != nil {
+					return err
+				}
+			}
+			for _, hostname := range hostnames {
+				if err := pki.CheckPathName("host name", hostname); err != nil {
+					return err
+				}
+			}
+
 			if len(recipients) == 0 {
 				return fmt.Errorf("at least one --recipient is required")
 			}
@@ -4777,6 +4789,11 @@ Examples:
 			failedCount := 0
 
 			for _, host := range hosts {
+				if err := pki.CheckPathName("host name", host.Name); err != nil {
+					fmt.Printf("Warning: skip PKI deploy: %v\n", err)
+					failedCount++
+					continue
+				}
 				fmt.Printf("%s:\n", host.Name)
 
 				client, err := pool.GetWithUser(ctx, host.Addr, host.SSHPort, host.SSHUser)
@@ -4899,6 +4916,8 @@ func pkiRenewCmd() *cobra.Command {
 
 Without arguments, checks all certificates and renews those expiring within --days.
 With hostnames, renews certificates for the specified hosts.
+A renewed certificate keeps the lifetime of the old one, unless you set --validity.
+The new certificate cannot end after the CA that signs it.
 
 Examples:
   nixfleet pki renew --days 30         # Renew certs expiring in 30 days
@@ -4906,6 +4925,13 @@ Examples:
   nixfleet pki renew --force myhost    # Force renew even if not expiring`,
 		RunE: func(cmd *cobra.Command, args []string) error {
 			ctx := cmd.Context()
+
+			// Check all hosts before the first renewal, so a refusal changes no file.
+			for _, hostname := range args {
+				if err := pki.CheckPathName("host name", hostname); err != nil {
+					return err
+				}
+			}
 
 			store := pki.NewStore(pkiDir, nil, identities)
 			if !store.CAExists() {
@@ -4970,7 +4996,7 @@ Examples:
 
 	cmd.Flags().StringVar(&pkiDir, "pki-dir", "secrets/pki", "Directory for PKI files")
 	cmd.Flags().StringSliceVar(&identities, "identity", nil, "Age identity files for decryption")
-	cmd.Flags().DurationVar(&validity, "validity", 365*24*time.Hour, "Validity period for renewed certs")
+	cmd.Flags().DurationVar(&validity, "validity", 0, "Validity period for renewed certs, for example 240h (default: the lifetime of the old cert)")
 	cmd.Flags().IntVar(&days, "days", 30, "Renew certs expiring within this many days")
 	cmd.Flags().BoolVar(&force, "force", false, "Force renewal even if cert is not expiring")
 
@@ -4998,6 +5024,9 @@ Examples:
 		RunE: func(cmd *cobra.Command, args []string) error {
 			ctx := cmd.Context()
 			hostname := args[0]
+			if err := pki.CheckPathName("host name", hostname); err != nil {
+				return err
+			}
 
 			store := pki.NewStore(pkiDir, nil, nil)
 
@@ -5441,6 +5470,9 @@ Examples:
 			}
 
 			// Get absolute path to pki dir
+			if pkiDir == "" {
+				return fmt.Errorf("--pki-dir must not be empty")
+			}
 			absPkiDir, err := filepath.Abs(pkiDir)
 			if err != nil {
 				return fmt.Errorf("getting absolute pki dir: %w", err)
@@ -5449,6 +5481,9 @@ Examples:
 			// Resolve identity file paths
 			var absIdentities []string
 			for _, id := range identities {
+				if id == "" {
+					return fmt.Errorf("--identity must not be empty")
+				}
 				absID, err := filepath.Abs(id)
 				if err != nil {
 					return fmt.Errorf("resolving identity path %s: %w", id, err)
@@ -5457,7 +5492,10 @@ Examples:
 			}
 
 			// Generate systemd units
-			serviceContent := pki.SystemdService(nixfleetPath, absPkiDir, absIdentities)
+			serviceContent, err := pki.SystemdService(nixfleetPath, absPkiDir, absIdentities)
+			if err != nil {
+				return err
+			}
 			timerContent := pki.SystemdTimer(schedule)
 
 			servicePath, timerPath := pki.SystemdUnitPaths(unitName)
@@ -5518,7 +5556,7 @@ Examples:
 	}
 
 	cmd.Flags().StringVar(&pkiDir, "pki-dir", "secrets/pki", "Directory for PKI files")
-	cmd.Flags().StringSliceVar(&identities, "identity", nil, "Age identity files for decryption")
+	cmd.Flags().StringArrayVar(&identities, "identity", nil, "Age identity file for decryption (one path per flag)")
 	cmd.Flags().StringVar(&schedule, "schedule", "daily", "Timer schedule (systemd calendar format)")
 	cmd.Flags().StringVar(&unitName, "unit-name", "nixfleet-pki-renew", "Name for systemd units")
 	cmd.Flags().BoolVar(&dryRun, "dry-run", false, "Preview units without installing")
