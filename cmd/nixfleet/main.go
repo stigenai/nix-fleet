@@ -1017,6 +1017,7 @@ Strategies:
 						}
 					}
 
+					rebootFailed := false
 					if result.RebootRequired {
 						fmt.Printf("  Reboot required\n")
 						if allowReboot {
@@ -1024,17 +1025,23 @@ Strategies:
 								fmt.Printf("  Scheduling reboot in %v...\n", rebootDelay)
 								if err := driver.ScheduleReboot(ctx, client, rebootDelay); err != nil {
 									fmt.Printf("  Failed to schedule reboot: %v\n", err)
+									rebootFailed = true
 								}
 							} else {
 								fmt.Printf("  Rebooting immediately...\n")
 								if err := driver.ScheduleReboot(ctx, client, 1*time.Minute); err != nil {
 									fmt.Printf("  Failed to schedule reboot: %v\n", err)
+									rebootFailed = true
 								}
 							}
 						}
 					}
 
-					totalUpdated++
+					if rebootFailed {
+						totalFailed++
+					} else {
+						totalUpdated++
+					}
 
 					// Cleanup old packages (safe no-op on Kairos)
 					if err := driver.Cleanup(ctx, client); err != nil {
@@ -1236,9 +1243,10 @@ any reboot flag. Use --reboot to schedule a coordinated reboot afterward.`,
 					}
 					if err := kd.ScheduleReboot(ctx, client, delay); err != nil {
 						fmt.Printf("%s: failed to schedule reboot: %v\n", host.Name, err)
-					} else {
-						fmt.Printf("%s: scheduled reboot in %v\n", host.Name, delay)
+						failed++
+						continue
 					}
+					fmt.Printf("%s: scheduled reboot in %v\n", host.Name, delay)
 				}
 				rolledBack++
 			}
