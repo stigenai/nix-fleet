@@ -1524,6 +1524,7 @@ Always serial — one host at a time — to protect shared services.`,
 
 			fmt.Printf("Release-upgrade plan for %d host(s) [serial]:\n\n", len(hosts))
 
+			failed := 0
 			for _, host := range hosts {
 				fmt.Printf("=== %s (%s) ===\n", host.Name, host.Addr)
 				if host.Base == inventory.BaseNixOS {
@@ -1534,6 +1535,7 @@ Always serial — one host at a time — to protect shared services.`,
 				client, err := pool.GetWithUser(ctx, host.Addr, host.SSHPort, host.SSHUser)
 				if err != nil {
 					fmt.Printf("  connection failed: %v\n\n", err)
+					failed++
 					continue
 				}
 
@@ -1541,6 +1543,7 @@ Always serial — one host at a time — to protect shared services.`,
 					info, err := (&osupdate.KairosDriver{}).CheckReleaseInfo(ctx, client)
 					if err != nil {
 						fmt.Printf("  check failed: %v\n\n", err)
+						failed++
 						continue
 					}
 					fmt.Printf("  current: %s (%s)  free /: %d MiB  target: %q\n",
@@ -1556,6 +1559,7 @@ Always serial — one host at a time — to protect shared services.`,
 				info, err := updater.CheckReleaseInfo(ctx, client)
 				if err != nil {
 					fmt.Printf("  check failed: %v\n\n", err)
+					failed++
 					continue
 				}
 				eolNote := ""
@@ -1580,6 +1584,7 @@ Always serial — one host at a time — to protect shared services.`,
 				if cfgBoot.MinFreeBootMB > 0 && info.FreeBootMB > 0 && info.FreeBootMB < cfgBoot.MinFreeBootMB {
 					fmt.Printf("  SKIP: only %d MiB free on /boot (need ~%d). Remove old kernels, set initramfs MODULES=dep, or lower --min-free-boot.\n\n",
 						info.FreeBootMB, cfgBoot.MinFreeBootMB)
+					failed++
 					continue
 				}
 
@@ -1590,6 +1595,7 @@ Always serial — one host at a time — to protect shared services.`,
 					if info.RunningEOL {
 						if !allowEOL || nextCodename == "" {
 							fmt.Printf("  SKIP: EOL with no upgrade target; pass --allow-eol --next-codename <name>\n\n")
+							failed++
 							continue
 						}
 					} else {
@@ -1632,6 +1638,7 @@ Always serial — one host at a time — to protect shared services.`,
 				fmt.Printf("  Preparing (set prompt, full-upgrade current release)...\n")
 				if err := updater.PrepareRelease(ctx, client); err != nil {
 					fmt.Printf("  prepare failed: %v\n\n", err)
+					failed++
 					continue
 				}
 
@@ -1652,11 +1659,13 @@ Always serial — one host at a time — to protect shared services.`,
 					}())
 					if err := preRO.ExecuteReboot(ctx, client, pool, host.Addr, host.SSHPort, host.SSHUser); err != nil {
 						fmt.Printf("  pre-upgrade reboot failed: %v\n\n", err)
+						failed++
 						continue
 					}
 					client, err = pool.GetWithUser(ctx, host.Addr, host.SSHPort, host.SSHUser)
 					if err != nil {
 						fmt.Printf("  reconnect after pre-upgrade reboot failed: %v\n\n", err)
+						failed++
 						continue
 					}
 				}
@@ -1664,6 +1673,7 @@ Always serial — one host at a time — to protect shared services.`,
 				fmt.Printf("  Launching detached release upgrade...\n")
 				if err := updater.StartReleaseUpgrade(ctx, client, info, cfg); err != nil {
 					fmt.Printf("  launch failed: %v\n\n", err)
+					failed++
 					continue
 				}
 
@@ -1676,10 +1686,12 @@ Always serial — one host at a time — to protect shared services.`,
 				})
 				if err != nil {
 					fmt.Printf("  upgrade wait failed: %v (check %s on host)\n\n", err, cfg.LogPath)
+					failed++
 					continue
 				}
 				if exit != 0 {
 					fmt.Printf("  UPGRADE FAILED (exit %d) — host NOT rebooted. Inspect %s\n\n", exit, cfg.LogPath)
+					failed++
 					continue
 				}
 				fmt.Printf("  Upgrade process completed.\n")
@@ -1700,29 +1712,47 @@ Always serial — one host at a time — to protect shared services.`,
 				}())
 				if err := rebootOrch.ExecuteReboot(ctx, client, pool, host.Addr, host.SSHPort, host.SSHUser); err != nil {
 					fmt.Printf("  reboot/wait failed: %v\n\n", err)
+					failed++
 					continue
 				}
 
 				client, err = pool.GetWithUser(ctx, host.Addr, host.SSHPort, host.SSHUser)
 				if err != nil {
 					fmt.Printf("  reconnect after reboot failed: %v\n\n", err)
+					failed++
 					continue
 				}
-				ok, got, _ := updater.VerifyRelease(ctx, client, wantVer)
-				if ok {
+				ok, got, err := updater.VerifyRelease(ctx, client, wantVer)
+				switch {
+				case err != nil:
+					fmt.Printf("  verification failed: %v\n", err)
+				case ok:
 					fmt.Printf("  VERIFIED: now on %s\n", got)
-				} else {
-					fmt.Printf("  WARNING: expected %s, host reports %s\n", wantVer, got)
+				default:
+					fmt.Printf("  verification failed: expected %s, host reports %s\n", wantVer, got)
 				}
 
 				if postHook != "" {
-					if _, err := client.ExecSudo(ctx, postHook); err != nil {
-						fmt.Printf("  post-hook warning: %v\n", err)
+					res, err := client.ExecSudo(ctx, postHook)
+					if err == nil && res.ExitCode != 0 {
+						err = fmt.Errorf("exit %d: %s", res.ExitCode, strings.TrimSpace(res.Stderr))
 					}
+					if err != nil {
+						fmt.Printf("  post-hook failed: %v\n", err)
+						ok = false
+					}
+				}
+				if !ok {
+					failed++
+					fmt.Println()
+					continue
 				}
 				fmt.Printf("  %s done.\n\n", host.Name)
 			}
 
+			if failed > 0 {
+				return fmt.Errorf("release-upgrade failed on %d host(s)", failed)
+			}
 			return nil
 		},
 	}

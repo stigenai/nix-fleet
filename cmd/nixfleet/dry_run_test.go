@@ -254,7 +254,13 @@ func TestDryRunSendsNoHostWrite(t *testing.T) {
 				t.Fatalf("%q sent %q, --check sent %q", extra, commands, check)
 			}
 		}
-		if _, commands := run(t, upgrade...); !sent(commands, "sudo") {
+		// The fake host writes no exit sentinel, so this upgrade fails.
+		record()
+		out, err := runCLI(t, append([]string{"-i", inventory, "-f", t.TempDir()}, upgrade...)...)
+		if err == nil || !strings.Contains(err.Error(), "release-upgrade failed on 1 host(s)") {
+			t.Fatalf("err = %v\n%s", err, out)
+		}
+		if commands := record(); !sent(commands, "sudo") {
 			t.Fatalf("no write without --dry-run: %q", commands)
 		}
 	})
