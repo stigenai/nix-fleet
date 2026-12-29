@@ -303,6 +303,9 @@ func TestPKIRenewUnreadableCertMultipleHosts(t *testing.T) {
 	if err == nil || !strings.Contains(err.Error(), `"h1": `) || !strings.Contains(err.Error(), `"h3": `) {
 		t.Fatalf("error = %q, want both quoted host names", err)
 	}
+	if !strings.HasPrefix(err.Error(), "cannot read the certificate of 2 host(s):\n") {
+		t.Fatalf("error = %q, want a count of two unreadable hosts", err)
+	}
 }
 
 // pkiDir makes a CA in a new directory. A fake age copies the data, so the
