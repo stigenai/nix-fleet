@@ -289,6 +289,7 @@ func TestHostFailures(t *testing.T) {
 			{"stat exit status", []string{"stat "}, [2]string{}},
 			{"stat lost", nil, [2]string{"stat ", dropReply}},
 			{"stat output", nil, [2]string{"stat ", "\n"}},
+			{"stat one field", nil, [2]string{"stat ", "600\n"}},
 			{"stat two fields", nil, [2]string{"stat ", "600 root\n"}},
 			{"hash lost", nil, [2]string{"sha256sum ", dropReply}},
 		} {

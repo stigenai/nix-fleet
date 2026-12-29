@@ -2,6 +2,8 @@ package state
 
 import (
 	"context"
+	"errors"
+	"slices"
 	"strings"
 	"testing"
 
@@ -72,5 +74,78 @@ func TestCheckDriftParsesHashAndPermissions(t *testing.T) {
 	}
 	if results[0].Status != DriftStatusOK {
 		t.Errorf("expected %q, got %q", DriftStatusOK, results[0].Status)
+	}
+}
+
+// probeExec answers the hash probe and the stat probe of CheckDrift.
+type probeExec struct {
+	hash, stat       *ssh.ExecResult
+	hashErr, statErr error
+	sent             []string
+}
+
+func (p *probeExec) Exec(_ context.Context, cmd string) (*ssh.ExecResult, error) {
+	p.sent = append(p.sent, cmd)
+	if strings.Contains(cmd, "sha256sum") {
+		return p.hash, p.hashErr
+	}
+	return p.stat, p.statErr
+}
+
+func (p *probeExec) ExecSudo(ctx context.Context, cmd string) (*ssh.ExecResult, error) {
+	return p.Exec(ctx, cmd)
+}
+
+func TestCheckDriftProbeReplies(t *testing.T) {
+	lost := errors.New("lost")
+	reply := func(out string, exit int) *ssh.ExecResult { return &ssh.ExecResult{Stdout: out, ExitCode: exit} }
+	hash, stat := reply("abc  f\n", 0), reply("644 root root\n", 0)
+	// Each form has a GNU command and a BSD command.
+	forms := []struct {
+		follow bool
+		sent   []string
+	}{
+		{false, []string{
+			"sha256sum /etc/x 2>/dev/null",
+			"stat -c '%a %U %G' /etc/x 2>/dev/null || stat -f '%Lp %Su %Sg' /etc/x 2>/dev/null",
+		}},
+		{true, []string{
+			"if command -v sha256sum >/dev/null; then sha256sum '/etc/x'; else shasum -a 256 '/etc/x'; fi",
+			"stat -L -c '%a %U %G' '/etc/x' 2>/dev/null || stat -L -f '%Lp %Su %Sg' '/etc/x' 2>/dev/null",
+		}},
+	}
+	for name, tt := range map[string]struct {
+		probe probeExec
+		want  DriftStatus // empty: CheckDrift must return an error
+		cause error
+	}{
+		"good":             {probe: probeExec{hash: hash, stat: stat}, want: DriftStatusOK},
+		"hash lost":        {probe: probeExec{hashErr: lost, stat: stat}, cause: lost},
+		"hash no result":   {probe: probeExec{stat: stat}, want: DriftStatusMissing},
+		"hash exit status": {probe: probeExec{hash: reply("abc  f\n", 1), stat: stat}, want: DriftStatusMissing},
+		"hash empty":       {probe: probeExec{hash: reply("\n", 0), stat: stat}, want: DriftStatusMissing},
+		"stat lost":        {probe: probeExec{hash: hash, statErr: lost}, cause: lost},
+		"stat no result":   {probe: probeExec{hash: hash}},
+		"stat exit status": {probe: probeExec{hash: hash, stat: reply("644 root root\n", 1)}},
+		"stat empty":       {probe: probeExec{hash: hash, stat: reply("\n", 0)}},
+		"stat one field":   {probe: probeExec{hash: hash, stat: reply("644\n", 0)}},
+		"stat two fields":  {probe: probeExec{hash: hash, stat: reply("644 root\n", 0)}},
+	} {
+		for _, form := range forms {
+			probe := tt.probe
+			got, err := NewManager().CheckDrift(context.Background(), &probe, map[string]FileState{
+				"/etc/x": {Hash: "abc", Mode: "644", Owner: "root", Group: "root", FollowSymlink: form.follow},
+			})
+			if tt.want == "" {
+				if err == nil || got != nil || (tt.cause != nil && !errors.Is(err, tt.cause)) {
+					t.Errorf("%s, follow %v: got %+v, %v", name, form.follow, got, err)
+				}
+			} else if err != nil || len(got) != 1 || got[0].Status != tt.want {
+				t.Errorf("%s, follow %v: want %q, got %+v, %v", name, form.follow, tt.want, got, err)
+			}
+			if !slices.Equal(probe.sent, form.sent[:len(probe.sent)]) || (tt.want == DriftStatusOK && len(probe.sent) != 2) {
+				t.Errorf("%s, follow %v: sent %q", name, form.follow, probe.sent)
+			}
+		}
 	}
 }
