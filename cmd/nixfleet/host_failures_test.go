@@ -159,6 +159,10 @@ func TestHostFailures(t *testing.T) {
 				t.Fatalf("sent %q\n%s", commands, out)
 			}
 
+			if strings.Contains(out, "No drift detected across all hosts") {
+				t.Fatalf("clean result after a failure:\n%s", out)
+			}
+
 			// A connection failure alone, and later work on the good host.
 			out, commands, err = run(t, nil, tt.base, []string{"bad", "h1"}, tt.replies, tt.args)
 			wantFailed(t, out, err, "1 host(s) failed")
