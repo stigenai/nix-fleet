@@ -787,6 +787,7 @@ func osUpdateCheckCmd() *cobra.Command {
 
 			fmt.Printf("Checking updates on %d host(s)...\n\n", len(targetHosts))
 
+			failed := 0
 			for _, host := range targetHosts {
 				if host.Base == inventory.BaseNixOS {
 					fmt.Printf("%s (nixos): managed via 'nixfleet nix update' / 'nixfleet apply'\n\n", host.Name)
@@ -796,12 +797,14 @@ func osUpdateCheckCmd() *cobra.Command {
 				driver, err := osupdate.DriverForBase(host.Base)
 				if err != nil {
 					fmt.Printf("%s: unsupported base %s - %v\n\n", host.Name, host.Base, err)
+					failed++
 					continue
 				}
 
 				client, err := pool.GetWithUser(ctx, host.Addr, host.SSHPort, host.SSHUser)
 				if err != nil {
 					fmt.Printf("%s: connection failed - %v\n", host.Name, err)
+					failed++
 					continue
 				}
 
@@ -811,6 +814,7 @@ func osUpdateCheckCmd() *cobra.Command {
 				})
 				if err != nil {
 					fmt.Printf("%s: check failed - %v\n", host.Name, err)
+					failed++
 					continue
 				}
 
@@ -861,6 +865,9 @@ func osUpdateCheckCmd() *cobra.Command {
 				fmt.Println()
 			}
 
+			if failed > 0 {
+				return fmt.Errorf("%d host(s) failed OS update check", failed)
+			}
 			return nil
 		},
 	}
@@ -1317,6 +1324,7 @@ Policies:
 
 			fmt.Printf("Configuring %s policy on %d host(s)...\n\n", policy, len(targetHosts))
 
+			failed := 0
 			for _, host := range targetHosts {
 				if !host.IsAptManaged() {
 					fmt.Printf("%s (%s): skipped (unattended-upgrades policy applies to apt-managed hosts only)\n", host.Name, host.Base)
@@ -1326,23 +1334,29 @@ Policies:
 				driver, err := osupdate.DriverForBase(host.Base)
 				if err != nil {
 					fmt.Printf("%s: failed - %v\n", host.Name, err)
+					failed++
 					continue
 				}
 
 				client, err := pool.GetWithUser(ctx, host.Addr, host.SSHPort, host.SSHUser)
 				if err != nil {
 					fmt.Printf("%s: connection failed - %v\n", host.Name, err)
+					failed++
 					continue
 				}
 
 				if err := driver.ConfigurePolicy(ctx, client, config); err != nil {
 					fmt.Printf("%s: failed - %v\n", host.Name, err)
+					failed++
 					continue
 				}
 
 				fmt.Printf("%s: OK\n", host.Name)
 			}
 
+			if failed > 0 {
+				return fmt.Errorf("%d host(s) failed update policy", failed)
+			}
 			return nil
 		},
 	}
@@ -1381,6 +1395,7 @@ func osUpdateHoldCmd() *cobra.Command {
 
 			fmt.Printf("Holding packages on %d host(s): %v\n\n", len(targetHosts), args)
 
+			failed := 0
 			for _, host := range targetHosts {
 				if !host.IsAptManaged() {
 					fmt.Printf("%s (%s): skipped (package holds require apt-managed host)\n", host.Name, host.Base)
@@ -1390,17 +1405,22 @@ func osUpdateHoldCmd() *cobra.Command {
 				client, err := pool.GetWithUser(ctx, host.Addr, host.SSHPort, host.SSHUser)
 				if err != nil {
 					fmt.Printf("%s: connection failed - %v\n", host.Name, err)
+					failed++
 					continue
 				}
 
 				if err := updater.HoldPackages(ctx, client, args); err != nil {
 					fmt.Printf("%s: failed - %v\n", host.Name, err)
+					failed++
 					continue
 				}
 
 				fmt.Printf("%s: OK\n", host.Name)
 			}
 
+			if failed > 0 {
+				return fmt.Errorf("%d host(s) failed package hold", failed)
+			}
 			return nil
 		},
 	}
@@ -1433,6 +1453,7 @@ func osUpdateUnholdCmd() *cobra.Command {
 
 			fmt.Printf("Removing hold from packages on %d host(s): %v\n\n", len(targetHosts), args)
 
+			failed := 0
 			for _, host := range targetHosts {
 				if !host.IsAptManaged() {
 					fmt.Printf("%s (%s): skipped (package holds require apt-managed host)\n", host.Name, host.Base)
@@ -1442,17 +1463,22 @@ func osUpdateUnholdCmd() *cobra.Command {
 				client, err := pool.GetWithUser(ctx, host.Addr, host.SSHPort, host.SSHUser)
 				if err != nil {
 					fmt.Printf("%s: connection failed - %v\n", host.Name, err)
+					failed++
 					continue
 				}
 
 				if err := updater.UnholdPackages(ctx, client, args); err != nil {
 					fmt.Printf("%s: failed - %v\n", host.Name, err)
+					failed++
 					continue
 				}
 
 				fmt.Printf("%s: OK\n", host.Name)
 			}
 
+			if failed > 0 {
+				return fmt.Errorf("%d host(s) failed package unhold", failed)
+			}
 			return nil
 		},
 	}
@@ -2270,21 +2296,27 @@ func cacheConfigureCmd() *cobra.Command {
 
 			fmt.Printf("Configuring cache on %d host(s)...\n\n", len(hosts))
 
+			failed := 0
 			for _, host := range hosts {
 				client, err := pool.GetWithUser(ctx, host.Addr, host.SSHPort, host.SSHUser)
 				if err != nil {
 					fmt.Printf("%s: connection failed - %v\n", host.Name, err)
+					failed++
 					continue
 				}
 
 				if err := mgr.ConfigureHostCache(ctx, client, host.Base); err != nil {
 					fmt.Printf("%s: failed - %v\n", host.Name, err)
+					failed++
 					continue
 				}
 
 				fmt.Printf("%s: OK\n", host.Name)
 			}
 
+			if failed > 0 {
+				return fmt.Errorf("%d host(s) failed cache configure", failed)
+			}
 			return nil
 		},
 	}
