@@ -161,8 +161,8 @@ func (d *Deployer) Deploy(ctx context.Context, client *ssh.Client, host *invento
 
 // CheckRenewalNeeded returns the host certificates that need renewal. It also
 // returns one error for each host whose host.crt it cannot read. A host with
-// no host.crt and no host.key.age has no default certificate, so it is not an
-// error: pki revoke and pki issue --name leave such a directory.
+// neither a host.crt entry nor a host.key.age entry has no default certificate.
+// The scan skips such directories after pki revoke or pki issue --name.
 func (d *Deployer) CheckRenewalNeeded(ctx context.Context, daysThreshold int) (needsRenewal []*RenewalInfo, unreadable []error, err error) {
 	hosts, err := d.store.ListHostCerts()
 	if err != nil {
@@ -176,7 +176,9 @@ func (d *Deployer) CheckRenewalNeeded(ctx context.Context, daysThreshold int) (n
 		}
 		info, err := d.store.GetCertInfo(hostname)
 		if errors.Is(err, fs.ErrNotExist) {
-			if _, keyErr := os.Stat(d.store.GetHostKeyPath(hostname)); errors.Is(keyErr, fs.ErrNotExist) {
+			_, certErr := os.Lstat(d.store.GetHostCertPath(hostname))
+			_, keyErr := os.Lstat(d.store.GetHostKeyPath(hostname))
+			if errors.Is(certErr, fs.ErrNotExist) && errors.Is(keyErr, fs.ErrNotExist) {
 				continue
 			}
 		}
