@@ -796,9 +796,7 @@ func osUpdateCheckCmd() *cobra.Command {
 
 				driver, err := osupdate.DriverForBase(host.Base)
 				if err != nil {
-					fmt.Printf("%s: unsupported base %s - %v\n\n", host.Name, host.Base, err)
-					failed++
-					continue
+					return fmt.Errorf("%s: %w", host.Name, err)
 				}
 
 				client, err := pool.GetWithUser(ctx, host.Addr, host.SSHPort, host.SSHUser)
@@ -1333,9 +1331,7 @@ Policies:
 
 				driver, err := osupdate.DriverForBase(host.Base)
 				if err != nil {
-					fmt.Printf("%s: failed - %v\n", host.Name, err)
-					failed++
-					continue
+					return fmt.Errorf("%s: %w", host.Name, err)
 				}
 
 				client, err := pool.GetWithUser(ctx, host.Addr, host.SSHPort, host.SSHUser)
