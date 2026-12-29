@@ -5506,9 +5506,14 @@ Examples:
 			if err != nil {
 				return err
 			}
-			timerContent := pki.SystemdTimer(schedule)
-
-			servicePath, timerPath := pki.SystemdUnitPaths(unitName)
+			timerContent, err := pki.SystemdTimer(schedule)
+			if err != nil {
+				return err
+			}
+			servicePath, timerPath, err := pki.SystemdUnitPaths(unitName)
+			if err != nil {
+				return err
+			}
 
 			if dryRun {
 				fmt.Println("=== DRY RUN - Would create the following files ===")
@@ -5589,12 +5594,15 @@ Examples:
   nixfleet pki uninstall-timer
   nixfleet pki uninstall-timer --unit-name custom-name`,
 		RunE: func(cmd *cobra.Command, args []string) error {
+			servicePath, timerPath, err := pki.SystemdUnitPaths(unitName)
+			if err != nil {
+				return err
+			}
+
 			// Check if running as root
 			if os.Geteuid() != 0 {
 				return fmt.Errorf("must be run as root to remove systemd units (try: sudo nixfleet pki uninstall-timer ...)")
 			}
-
-			servicePath, timerPath := pki.SystemdUnitPaths(unitName)
 
 			// Stop and disable timer
 			_ = exec.Command("systemctl", "stop", unitName+".timer").Run()
