@@ -79,7 +79,10 @@ let
   linstorSpec = lib.escapeShellArgs (
     lib.concatMap (m: [ "mirror" ] ++ map mapped m) cfg.linstorMirrors
   );
-  scratchSpec = lib.escapeShellArgs (lib.concatMap (m: [ "mirror" ] ++ m) cfg.scratchMirrors);
+  # A list of one disk is a vdev without a mirror.
+  scratchSpec = lib.escapeShellArgs (
+    lib.concatMap (m: lib.optional (lib.length m > 1) "mirror" ++ m) cfg.scratchMirrors
+  );
 
   execStarts = lib.concatStringsSep "\n" (
     lib.optionals hasScratch [
@@ -177,6 +180,10 @@ in
         at /var/lib/k0s (container images, emptyDir and kubelet data). Empty
         creates nothing. Disks with any existing signature are refused,
         never wiped.
+
+        An inner list with one disk has no mirror. It gives more space, but if
+        that disk fails, the pool and all pods on this host are lost. The pool
+        must hold no data that you need.
       '';
     };
 
