@@ -135,23 +135,24 @@ func TestHostFailures(t *testing.T) {
 		fail    string
 		replies [][2]string
 		summary string // printed when both hosts fail
+		success string // printed when one host succeeds
 	}{
-		{"Rollback", "ubuntu", []string{"rollback", "--fail-on-error"}, "--rollback", nil, ""},
-		{"Apply", "ubuntu", apply, "shutdown -r +5", rebootRequired, "0 updated, 2 failed"},
-		{"Apply/no-delay", "ubuntu", append(slices.Clone(apply), "--reboot-delay", "0s"), "shutdown -r +1", rebootRequired, "0 updated, 2 failed"},
-		{"Apply/upgrade", "ubuntu", apply, "apt-get upgrade", nil, "0 updated, 2 failed"},
-		{"OSRollback", "kairos", osRollback, "shutdown -r +5", nil, "0 rolled back, 0 skipped, 2 failed"},
-		{"OSRollback/no-delay", "kairos", append(slices.Clone(osRollback), "--reboot-delay", "0s"), "shutdown -r +1", nil, "0 rolled back, 0 skipped, 2 failed"},
-		{"Check", "ubuntu", check, "apt-get update", nil, ""},
-		{"Check/kairos", "kairos", check, "kairos-agent state", nil, ""},
-		{"Policy", "ubuntu", policy, "20auto-upgrades", nil, ""},
-		{"Hold", "ubuntu", hold, "apt-mark hold", nil, ""},
-		{"Unhold", "ubuntu", unhold, "apt-mark unhold", nil, ""},
-		{"Cache", "ubuntu", cacheArgs, "nixfleet-cache.conf", nil, ""},
-		{"Cache/darwin restart", "darwin", cacheArgs, "launchctl kickstart", nil, ""},
-		{"SecretsDeploy", "ubuntu", []string{"secrets", "deploy"}, "echo ok", [][2]string{{"echo ok", "ok\n"}}, ""},
-		{"DriftCheck", "ubuntu", []string{"drift", "check"}, "then cat ", nil, ""},
-		{"DriftFix", "ubuntu", []string{"drift", "fix"}, "then cat ", nil, ""},
+		{"Rollback", "ubuntu", []string{"rollback", "--fail-on-error"}, "--rollback", nil, "", ""},
+		{"Apply", "ubuntu", apply, "shutdown -r +5", rebootRequired, "0 updated, 2 failed", "1 updated, 0 failed"},
+		{"Apply/no-delay", "ubuntu", append(slices.Clone(apply), "--reboot-delay", "0s"), "shutdown -r +1", rebootRequired, "0 updated, 2 failed", "1 updated, 0 failed"},
+		{"Apply/upgrade", "ubuntu", apply, "apt-get upgrade", nil, "0 updated, 2 failed", "1 updated, 0 failed"},
+		{"OSRollback", "kairos", osRollback, "shutdown -r +5", nil, "0 rolled back, 0 skipped, 2 failed", "1 rolled back, 0 skipped, 0 failed"},
+		{"OSRollback/no-delay", "kairos", append(slices.Clone(osRollback), "--reboot-delay", "0s"), "shutdown -r +1", nil, "0 rolled back, 0 skipped, 2 failed", "1 rolled back, 0 skipped, 0 failed"},
+		{"Check", "ubuntu", check, "apt-get update", nil, "", ""},
+		{"Check/kairos", "kairos", check, "kairos-agent state", nil, "", ""},
+		{"Policy", "ubuntu", policy, "20auto-upgrades", nil, "", ""},
+		{"Hold", "ubuntu", hold, "apt-mark hold", nil, "", ""},
+		{"Unhold", "ubuntu", unhold, "apt-mark unhold", nil, "", ""},
+		{"Cache", "ubuntu", cacheArgs, "nixfleet-cache.conf", nil, "", ""},
+		{"Cache/darwin restart", "darwin", cacheArgs, "launchctl kickstart", nil, "", ""},
+		{"SecretsDeploy", "ubuntu", []string{"secrets", "deploy"}, "echo ok", [][2]string{{"echo ok", "ok\n"}}, "", ""},
+		{"DriftCheck", "ubuntu", []string{"drift", "check"}, "then cat ", nil, "", ""},
+		{"DriftFix", "ubuntu", []string{"drift", "fix"}, "then cat ", nil, "", ""},
 	} {
 		t.Run(tt.name, func(t *testing.T) {
 			out, commands, err := run(t, []string{tt.fail}, tt.base, []string{"bad", "h1"}, tt.replies, tt.args)
@@ -181,8 +182,8 @@ func TestHostFailures(t *testing.T) {
 				t.Fatalf("want %q %d times: %q\n%s", tt.fail, 2*one, commands, out)
 			}
 
-			if out, _, err := run(t, nil, tt.base, []string{"h1"}, tt.replies, tt.args); err != nil {
-				t.Fatalf("success: %v\n%s", err, out)
+			if out, _, err := run(t, nil, tt.base, []string{"h1"}, tt.replies, tt.args); err != nil || !strings.Contains(out, tt.success) {
+				t.Fatalf("success: want %q: %v\n%s", tt.success, err, out)
 			}
 		})
 	}
