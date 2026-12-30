@@ -588,7 +588,7 @@ if [ "$HM_ENABLED" = "true" ] && [ "$DOTFILES_CHANGED" = "true" ]; then
         export PATH=/nix/var/nix/profiles/default/bin:$PATH
         export HOME="/home/$1"
         export NIX_PATH=nixpkgs=flake:nixpkgs
-        cd "$2"
+        cd "$2" || exit 1
         nix run home-manager -- switch --flake ".#$3" -b backup 2>&1
     ' nixfleet-pull "$HM_USER" "$HM_DOTFILES_PATH" "$HM_CONFIG_NAME" | tee -a "$LOG_FILE"; then
         log "Successfully applied dotfiles for $HM_USER"
@@ -603,7 +603,7 @@ if [ "$HM_ENABLED" = "true" ] && [ "$DOTFILES_CHANGED" = "true" ]; then
     HM_FILES="/home/$HM_USER/.local/state/nix/profiles/home-manager/home-files"
     if [ -d "$HM_FILES" ]; then
         sudo -u "$HM_USER" bash -c '
-            cd "$1"
+            cd "$1" || exit 1
             for f in .* *; do
                 case "$f" in .|..) continue;; esac
                 target="$HOME/$f"
@@ -615,7 +615,7 @@ if [ "$HM_ENABLED" = "true" ] && [ "$DOTFILES_CHANGED" = "true" ]; then
             # Also handle .config directory
             if [ -d .config ]; then
                 mkdir -p "$HOME/.config"
-                cd .config
+                cd .config || exit 1
                 for f in *; do
                     target="$HOME/.config/$f"
                     if [ ! -e "$target" ] && [ ! -L "$target" ]; then
@@ -675,10 +675,26 @@ func validateWebhookConfig(config Config) error {
 	return nil
 }
 
+// literalDir keeps cd and chown from reading a relative directory as an option
+// or as "-", the previous directory.
+func literalDir(dir string) string {
+	if dir == "" || filepath.IsAbs(dir) {
+		return dir
+	}
+	return "./" + dir
+}
+
 func renderPullScript(config Config) (string, error) {
 	if err := validateWebhookConfig(config); err != nil {
 		return "", err
 	}
+	config.RepoPath = literalDir(config.RepoPath)
+	if config.HomeManager != nil {
+		hm := *config.HomeManager // do not change the caller's value
+		hm.DotfilesPath = literalDir(hm.DotfilesPath)
+		config.HomeManager = &hm
+	}
+
 	tmpl, err := template.New("pullscript").Funcs(template.FuncMap{"shellQuote": ssh.ShellQuote, "preflight": func() string { return pullPreflight }, "mutationLock": func(timeout time.Duration) string {
 		return hostlock.Script + fmt.Sprintf("\nnixfleet_lock_enter %s %d\n", hostlock.MutationPath, int64((timeout+time.Second-1)/time.Second))
 	}}).Parse(pullScriptTemplate)
