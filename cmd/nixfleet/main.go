@@ -6682,8 +6682,8 @@ Examples:
 			fmt.Printf("Deploying Fleet CA secret to %s...\n", hostName)
 
 			// Apply the secret via k0s kubectl
-			applyCmd := fmt.Sprintf("echo '%s' | sudo k0s kubectl apply -f -", string(secretJSON))
-			result, err := client.Exec(ctx, applyCmd)
+			// stdin, not argv: the secret holds the CA private key.
+			result, err := client.ExecStdin(ctx, "sudo k0s kubectl apply -f -", secretJSON)
 			if err != nil {
 				return fmt.Errorf("applying secret: %w", err)
 			}

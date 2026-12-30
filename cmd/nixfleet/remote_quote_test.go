@@ -87,6 +87,18 @@ func TestK0sInitQuotesExpiry(t *testing.T) {
 	}
 }
 
+func TestK0sCertManagerSendsSecretOverStdin(t *testing.T) {
+	got := certManager(t, "--namespace", quoteValue)
+	if !slices.Contains(got, "sudo k0s kubectl apply -f -") {
+		t.Errorf("commands = %q, want the apply command with no arguments from the secret", got)
+	}
+	for _, command := range got {
+		if strings.Contains(command, "tls.key") {
+			t.Errorf("a command holds the CA key: %q", command)
+		}
+	}
+}
+
 // certManager runs k0s certmanager --verify with a new intermediate CA and
 // returns the commands that the host got.
 func certManager(t *testing.T, args ...string) []string {
