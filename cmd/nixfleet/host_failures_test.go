@@ -354,6 +354,8 @@ func TestHostFailures(t *testing.T) {
 	t.Run("drift summaries", func(t *testing.T) {
 		clean := append([][2]string{{"stat ", "644 root root\n"}}, permissionDrift(t, "/etc/x")...)
 		changed := append([][2]string{{"sha256sum ", otherHash + "  f\n"}}, clean...)
+		two := permissionDrift(t, "/etc/x", "/etc/y")
+		twoChanged := append([][2]string{{"sha256sum ", otherHash + "  f\n"}}, two...)
 		for _, tt := range []struct {
 			args    []string
 			replies [][2]string
@@ -364,13 +366,17 @@ func TestHostFailures(t *testing.T) {
 			{fix, clean, "h1: no drift to fix", nil},
 			{fix, changed, "h1: 0 fixed, 1 require re-apply", []string{"/etc/x"}},
 			{fix, permissionDrift(t, "/etc/x"), "h1: 1 fixed, 0 require re-apply", nil},
+			{fix, two, "h1: 2 fixed, 0 require re-apply", nil},
+			{fix, twoChanged, "h1: 0 fixed, 2 require re-apply", []string{"/etc/x", "/etc/y"}},
 			{fix, append([][2]string{{"sha256sum ", "\n"}}, clean...), "h1: 0 fixed, 1 require re-apply", []string{"/etc/x"}},
 		} {
 			out, commands, err := run(t, nil, "ubuntu", []string{"h1"}, tt.replies, tt.args)
 			if err != nil || !strings.Contains(out, tt.want) {
 				t.Fatalf("want %q: %v\n%s", tt.want, err, out)
 			}
-			if hs := writtenState(t, commands); hs.DriftDetected != (tt.drifted != nil) || !slices.Equal(hs.DriftFiles, tt.drifted) {
+			hs := writtenState(t, commands)
+			slices.Sort(hs.DriftFiles)
+			if hs.DriftDetected != (tt.drifted != nil) || !slices.Equal(hs.DriftFiles, tt.drifted) {
 				t.Fatalf("%q: state: %v %q", tt.want, hs.DriftDetected, hs.DriftFiles)
 			}
 		}
@@ -397,7 +403,7 @@ func TestHostFailures(t *testing.T) {
 	t.Run("DriftFix/two files, one host", func(t *testing.T) {
 		out, commands, err := run(t, []string{"chmod 644 "}, "ubuntu", []string{"h1"}, permissionDrift(t, "/etc/x", "/etc/y"), fix)
 		wantFailed(t, out, err, "1 host(s) failed")
-		if count(commands, `chmod 644 '\''/etc/`) != 2 || strings.Contains(out, "no drift") {
+		if count(commands, `chmod 644 '\''/etc/`) != 2 || !strings.Contains(out, "h1: 0 fixed, 0 require re-apply, 2 failed") {
 			t.Fatalf("sent %q\n%s", commands, out)
 		}
 		if hs := writtenState(t, commands); !hs.DriftDetected || len(hs.DriftFiles) != 2 {
