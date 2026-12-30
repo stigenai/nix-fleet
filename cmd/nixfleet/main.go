@@ -208,6 +208,7 @@ Compares desired configuration against current deployed state to show:
 
 			changedCount := 0
 			upToDateCount := 0
+			failed := 0
 
 			for _, host := range hosts {
 				fmt.Printf("Host: %s (%s @ %s)\n", host.Name, host.Base, host.Addr)
@@ -215,6 +216,7 @@ Compares desired configuration against current deployed state to show:
 				closure, err := evaluator.BuildHost(ctx, host.Name, host.Base)
 				if err != nil {
 					fmt.Printf("  ERROR: %v\n\n", err)
+					failed++
 					continue
 				}
 
@@ -278,6 +280,9 @@ Compares desired configuration against current deployed state to show:
 				fmt.Println("Run 'nixfleet apply' to deploy changes")
 			}
 
+			if failed > 0 {
+				return fmt.Errorf("%d host(s) failed plan", failed)
+			}
 			return nil
 		},
 	}
@@ -583,9 +588,11 @@ Use --all to show extended status including update counts and drift.`,
 				fmt.Printf("%-20s %-8s %-15s %-10s %s\n", "----", "----", "-------", "------", "-------")
 			}
 
+			failed := 0
 			for _, host := range hosts {
 				client, err := pool.GetWithUser(ctx, host.Addr, host.SSHPort, host.SSHUser)
 				if err != nil {
+					failed++
 					if showAll {
 						fmt.Printf("%-18s %-7s %-15s %-6s %-6s %-8s %s\n", host.Name, host.Base, host.Addr, "?", "?", "?", "connection failed")
 					} else {
@@ -685,6 +692,9 @@ Use --all to show extended status including update counts and drift.`,
 				}
 			}
 
+			if failed > 0 {
+				return fmt.Errorf("%d host(s) failed status", failed)
+			}
 			return nil
 		},
 	}
@@ -1997,16 +2007,19 @@ func rebootStatusCmd() *cobra.Command {
 			fmt.Printf("%-20s %-10s %-15s %s\n", "HOST", "BASE", "REBOOT", "REASON")
 			fmt.Printf("%-20s %-10s %-15s %s\n", "----", "----", "------", "------")
 
+			failed := 0
 			for _, host := range hosts {
 				client, err := pool.GetWithUser(ctx, host.Addr, host.SSHPort, host.SSHUser)
 				if err != nil {
 					fmt.Printf("%-20s %-10s %-15s %s\n", host.Name, host.Base, "error", err.Error())
+					failed++
 					continue
 				}
 
 				status, err := orchestrator.CheckRebootRequired(ctx, client, host.Base)
 				if err != nil {
 					fmt.Printf("%-20s %-10s %-15s %s\n", host.Name, host.Base, "error", err.Error())
+					failed++
 					continue
 				}
 
@@ -2023,6 +2036,9 @@ func rebootStatusCmd() *cobra.Command {
 				fmt.Printf("%-20s %-10s %-15s %s\n", host.Name, host.Base, rebootStr, reason)
 			}
 
+			if failed > 0 {
+				return fmt.Errorf("%d host(s) failed reboot status", failed)
+			}
 			return nil
 		},
 	}
@@ -3247,16 +3263,19 @@ func driftStatusCmd() *cobra.Command {
 			fmt.Printf("%-20s %-10s %-15s %s\n", "HOST", "DRIFT", "LAST CHECK", "FILES")
 			fmt.Printf("%-20s %-10s %-15s %s\n", "----", "-----", "----------", "-----")
 
+			failed := 0
 			for _, host := range hosts {
 				client, err := pool.GetWithUser(ctx, host.Addr, host.SSHPort, host.SSHUser)
 				if err != nil {
 					fmt.Printf("%-20s %-10s %-15s %s\n", host.Name, "error", "-", err.Error())
+					failed++
 					continue
 				}
 
 				hostState, err := stateMgr.ReadState(ctx, client)
 				if err != nil {
 					fmt.Printf("%-20s %-10s %-15s %s\n", host.Name, "error", "-", err.Error())
+					failed++
 					continue
 				}
 
@@ -3281,6 +3300,9 @@ func driftStatusCmd() *cobra.Command {
 				fmt.Printf("%-20s %-10s %-15s %s\n", host.Name, driftStr, lastCheck, filesStr)
 			}
 
+			if failed > 0 {
+				return fmt.Errorf("%d host(s) failed drift status", failed)
+			}
 			return nil
 		},
 	}
@@ -3702,18 +3724,21 @@ func pullModeStatusCmd() *cobra.Command {
 
 			fmt.Printf("Pull mode status for %d host(s):\n\n", len(hosts))
 
+			failed := 0
 			for _, host := range hosts {
 				fmt.Printf("%s:\n", host.Name)
 
 				client, err := pool.GetWithUser(ctx, host.Addr, host.SSHPort, host.SSHUser)
 				if err != nil {
 					fmt.Printf("  Connection failed: %v\n\n", err)
+					failed++
 					continue
 				}
 
 				status, err := installer.Status(ctx, client)
 				if err != nil {
 					fmt.Printf("  Status check failed: %v\n\n", err)
+					failed++
 					continue
 				}
 
@@ -3734,6 +3759,9 @@ func pullModeStatusCmd() *cobra.Command {
 				fmt.Println()
 			}
 
+			if failed > 0 {
+				return fmt.Errorf("%d host(s) failed pull mode status", failed)
+			}
 			return nil
 		},
 	}
@@ -6354,16 +6382,26 @@ Examples:
 			fmt.Println("k0s Cluster Status")
 			fmt.Println(strings.Repeat("=", 60))
 
+			failed := 0
 			for _, host := range hosts {
 				client, err := pool.GetWithUser(ctx, host.Addr, host.SSHPort, host.SSHUser)
 				if err != nil {
 					fmt.Printf("\n%s: Connection failed: %v\n", host.Name, err)
+					failed++
 					continue
 				}
 
 				// Check if k0s is running
 				statusResult, err := client.Exec(ctx, "sudo k0s status 2>/dev/null || echo 'not running'")
-				if err != nil || strings.Contains(statusResult.Stdout, "not running") {
+				if err == nil && statusResult.ExitCode != 0 {
+					err = fmt.Errorf("exit status %d", statusResult.ExitCode)
+				}
+				if err != nil {
+					fmt.Printf("\n%s: k0s status failed: %v\n", host.Name, err)
+					failed++
+					continue
+				}
+				if strings.Contains(statusResult.Stdout, "not running") {
 					fmt.Printf("\n%s: k0s not running\n", host.Name)
 					continue
 				}
@@ -6433,6 +6471,9 @@ Examples:
 				}
 			}
 
+			if failed > 0 {
+				return fmt.Errorf("%d host(s) failed k0s status", failed)
+			}
 			return nil
 		},
 	}
