@@ -401,6 +401,62 @@ in
     inherit pkgs lib mkNixFleetConfiguration;
   };
 
+  pull-literal-values =
+    let
+      host = mkNixFleetConfiguration {
+        system = pkgs.stdenv.hostPlatform.system;
+        modules = [
+          {
+            nixfleet.host = {
+              name = "fixture $VALUE";
+              base = "ubuntu";
+              addr = "127.0.0.1";
+            };
+            nixfleet.pullMode = {
+              enable = true;
+              repoURL = "unused";
+              repoPath = "/fixture repo's $VALUE";
+              branch = "-fixture $VALUE";
+              webhook = {
+                url = "-fixture URL $VALUE";
+                secret = "fixture key $VALUE";
+              };
+              homeManager = {
+                enable = true;
+                user = "fixture user $VALUE";
+                dotfilesPath = "/fixture dotfiles' $VALUE";
+                branch = "-dotfiles $VALUE";
+                sshKeyPath = "/fixture ssh key' $VALUE";
+                configName = "fixture config $VALUE";
+              };
+            };
+          }
+        ];
+      };
+    in
+    pkgs.runCommand "check-pull-literal-values" { nativeBuildInputs = [ pkgs.bash ]; } ''
+      script=${host.config.nixfleet.ubuntu.system.pullMode}/nixfleet-pull
+      awk '/^[[:space:]]*log\(\)/ { exit } { print }' "$script" > assignments
+      VALUE=expanded bash -eu -c '
+        source assignments
+        printf "%s\n" "$REPO_PATH" "$HOST_NAME" "$BRANCH" "$WEBHOOK_URL" "$WEBHOOK_SECRET" \
+          "$HM_USER" "$HM_DOTFILES_PATH" "$HM_BRANCH" "$HM_SSH_KEY" "$HM_CONFIG_NAME"
+      ' > actual
+      diff -u - actual <<'EXPECTED'
+      /fixture repo's $VALUE
+      fixture $VALUE
+      -fixture $VALUE
+      -fixture URL $VALUE
+      fixture key $VALUE
+      fixture user $VALUE
+      /fixture dotfiles' $VALUE
+      -dotfiles $VALUE
+      /fixture ssh key' $VALUE
+      fixture config $VALUE
+      EXPECTED
+      touch "$out"
+    '';
+
   pull-retry-and-lock =
     let
       host = mkNixFleetConfiguration {
