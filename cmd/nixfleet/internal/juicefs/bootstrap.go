@@ -39,7 +39,7 @@ func PrepareHost(ctx context.Context, cfg Config, inv *inventory.Inventory, w io
 	defer client.Close()
 
 	dir := ssh.ShellQuote(cfg.CacheDir)
-	cmd := fmt.Sprintf("mkdir -p %s && chmod 0755 %s", dir, dir)
+	cmd := fmt.Sprintf("mkdir -p -- %s && chmod -- 0755 %s", dir, dir)
 	res, err := client.ExecSudo(ctx, cmd)
 	if err != nil {
 		return fmt.Errorf("mkdir %s on %s: %w", cfg.CacheDir, cfg.K0sNode, err)

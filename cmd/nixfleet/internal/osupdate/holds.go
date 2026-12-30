@@ -23,8 +23,8 @@ func (u *Updater) HoldPackages(ctx context.Context, client Execer, packages []st
 		return nil
 	}
 
-	// apt-mark hold package1 package2 ...
-	cmd := fmt.Sprintf("apt-mark hold %s", quoteAll(packages))
+	// apt-mark hold -- package1 package2 ...
+	cmd := fmt.Sprintf("apt-mark hold -- %s", quoteAll(packages))
 	result, err := client.ExecSudo(ctx, cmd)
 	if err != nil {
 		return fmt.Errorf("failed to hold packages: %w", err)
@@ -43,7 +43,7 @@ func (u *Updater) UnholdPackages(ctx context.Context, client Execer, packages []
 		return nil
 	}
 
-	cmd := fmt.Sprintf("apt-mark unhold %s", quoteAll(packages))
+	cmd := fmt.Sprintf("apt-mark unhold -- %s", quoteAll(packages))
 	result, err := client.ExecSudo(ctx, cmd)
 	if err != nil {
 		return fmt.Errorf("failed to unhold packages: %w", err)

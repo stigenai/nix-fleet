@@ -1525,7 +1525,7 @@ Always serial — one host at a time — to protect shared services.`,
 				for i := range units {
 					units[i] = ssh.ShellQuote(units[i])
 				}
-				stop := fmt.Sprintf("systemctl stop %s || true", strings.Join(units, " "))
+				stop := fmt.Sprintf("systemctl stop -- %s || true", strings.Join(units, " "))
 				if preHookFull != "" {
 					preHookFull = stop + "; " + preHookFull
 				} else {
@@ -4860,7 +4860,7 @@ Examples:
 
 				// Create PKI directory
 				dir := ssh.ShellQuote(destDir)
-				mkdirCmd := fmt.Sprintf("sudo mkdir -p %s && sudo chmod 755 %s", dir, dir)
+				mkdirCmd := fmt.Sprintf("sudo mkdir -p -- %s && sudo chmod -- 755 %s", dir, dir)
 				mkdirResult, err := client.Exec(ctx, mkdirCmd)
 				if err == nil && mkdirResult.ExitCode != 0 {
 					err = fmt.Errorf("remote exit status %d", mkdirResult.ExitCode)
@@ -4885,7 +4885,7 @@ Examples:
 					updateCmd := ""
 					switch inventory.NormalizeBase(host.Base) {
 					case "ubuntu":
-						updateCmd = fmt.Sprintf("sudo cp %s /usr/local/share/ca-certificates/nixfleet-ca.crt && sudo update-ca-certificates", ssh.ShellQuote(caCertDest))
+						updateCmd = fmt.Sprintf("sudo cp -- %s /usr/local/share/ca-certificates/nixfleet-ca.crt && sudo update-ca-certificates", ssh.ShellQuote(caCertDest))
 					case "nixos", "darwin":
 						// NixOS/darwin handle this differently via configuration
 						updateCmd = ""
@@ -6700,7 +6700,7 @@ Examples:
 				// Wait for issuer to be ready (up to 30 seconds)
 				issuer := ssh.ShellQuote(issuerName)
 				for i := 0; i < 15; i++ {
-					checkCmd := fmt.Sprintf("sudo k0s kubectl get clusterissuer %s -o jsonpath='{.status.conditions[?(@.type==\"Ready\")].status}'", issuer)
+					checkCmd := fmt.Sprintf("sudo k0s kubectl get clusterissuer -o jsonpath='{.status.conditions[?(@.type==\"Ready\")].status}' -- %s", issuer)
 					result, err := client.Exec(ctx, checkCmd)
 					if err == nil && result.ExitCode == 0 {
 						status := strings.Trim(result.Stdout, "'")
@@ -6714,7 +6714,7 @@ Examples:
 
 				// Get more details on failure. Exec returns a nil result with its
 				// error, so the detail is best effort.
-				describeCmd := fmt.Sprintf("sudo k0s kubectl describe clusterissuer %s", issuer)
+				describeCmd := fmt.Sprintf("sudo k0s kubectl describe clusterissuer -- %s", issuer)
 				detail := ""
 				if result, err := client.Exec(ctx, describeCmd); err == nil && result != nil {
 					detail = result.Stdout
