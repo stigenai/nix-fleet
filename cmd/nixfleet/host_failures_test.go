@@ -368,6 +368,7 @@ func TestHostFailures(t *testing.T) {
 			{fix, permissionDrift(t, "/etc/x"), "h1: 1 fixed, 0 require re-apply", nil},
 			{fix, two, "h1: 2 fixed, 0 require re-apply", nil},
 			{fix, twoChanged, "h1: 0 fixed, 2 require re-apply", []string{"/etc/x", "/etc/y"}},
+			{fix, append([][2]string{{"sha256sum ", "\n"}}, two...), "h1: 0 fixed, 2 require re-apply", []string{"/etc/x", "/etc/y"}},
 			{fix, append([][2]string{{"sha256sum ", "\n"}}, clean...), "h1: 0 fixed, 1 require re-apply", []string{"/etc/x"}},
 		} {
 			out, commands, err := run(t, nil, "ubuntu", []string{"h1"}, tt.replies, tt.args)
