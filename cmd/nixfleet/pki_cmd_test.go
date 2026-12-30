@@ -775,6 +775,54 @@ func TestPKIRenewWarnsAboutInvalidDirectory(t *testing.T) {
 	}
 }
 
+func TestPKIOutputQuotesDirectoryNames(t *testing.T) {
+	const raw, quoted = "h1\nextra", "h1\\nextra"
+	for _, tc := range []struct{ name, from, to string }{
+		{"renew", "h1", raw},
+		{"renew_argument", "h1", raw},
+		{"status_host", "h1", raw},
+		{"status_certificate", "h1/host.crt", "h1/" + raw + ".crt"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			dir := pkiDir(t)
+			if out, err := runCLI(t, "pki", "issue", "h1", "--pki-dir", dir, "--recipient", "age1x"); err != nil {
+				t.Fatalf("%v\n%s", err, out)
+			}
+			if err := os.Rename(filepath.Join(dir, "hosts", tc.from), filepath.Join(dir, "hosts", tc.to)); err != nil {
+				t.Fatal(err)
+			}
+			switch tc.name {
+			case "renew":
+				var warnings bytes.Buffer
+				writer := log.Writer()
+				t.Cleanup(func() { log.SetOutput(writer) })
+				log.SetOutput(&warnings)
+				before := fileTree(t, dir)
+				out, err := runCLI(t, "pki", "renew", "--days", "400", "--pki-dir", dir)
+				if err != nil || !strings.Contains(out, "No certificates need renewal") || strings.Contains(out+warnings.String(), raw) {
+					t.Errorf("renew = %q, %v, warning = %q", out, err, &warnings)
+				}
+				if !strings.Contains(warnings.String(), "invalid host name \""+quoted+"\"") {
+					t.Errorf("warning = %q, want the quoted name", &warnings)
+				}
+				if !maps.Equal(before, fileTree(t, dir)) {
+					t.Error("PKI files changed")
+				}
+			case "renew_argument":
+				out, err := runCLI(t, "pki", "renew", "--force", "--pki-dir", dir, raw)
+				if err == nil || !strings.Contains(err.Error(), "invalid host name \""+quoted+"\"") || strings.Contains(out+err.Error(), raw) {
+					t.Errorf("renew = %q, %v", out, err)
+				}
+			default:
+				out, err := runCLI(t, "pki", "status", "--pki-dir", dir)
+				if err != nil || strings.Contains(out, raw) || !strings.Contains(out, quoted+"\"") || !strings.Contains(out, "ERROR") {
+					t.Errorf("status = %q, %v", out, err)
+				}
+			}
+		})
+	}
+}
+
 func TestPKIRenewRevokePathNames(t *testing.T) {
 	// fixture has a certificate for h1, and copies of it where the unchecked
 	// joins of "" and ".." go.
