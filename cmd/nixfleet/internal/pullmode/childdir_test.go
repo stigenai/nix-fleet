@@ -83,6 +83,15 @@ func TestPullScriptStopsChildWhenCDFails(t *testing.T) {
 	}
 }
 
+// An empty path must stay empty: "./" is the repository itself.
+func TestLiteralDir(t *testing.T) {
+	for in, want := range map[string]string{"": "", "/a": "/a", "a": "./a", "-": "./-"} {
+		if got := literalDir(in); got != want {
+			t.Errorf("literalDir(%q) = %q, want %q", in, got, want)
+		}
+	}
+}
+
 // cd reads "-x" as an option and "-" as the previous directory.
 func TestPullScriptEntersDashDirectories(t *testing.T) {
 	for _, tt := range []struct{ repo, dot string }{{"-repo", "-dot"}, {"-", "-"}} {
