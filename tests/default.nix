@@ -415,8 +415,9 @@ in
             nixfleet.pullMode = {
               enable = true;
               repoURL = "unused";
-              repoPath = "/fixture repo's $VALUE";
+              repoPath = "fixture repo's $VALUE";
               branch = "-fixture $VALUE";
+              retryFailedApply = false;
               webhook = {
                 url = "-fixture URL $VALUE";
                 secret = "fixture key $VALUE";
@@ -434,7 +435,9 @@ in
         ];
       };
     in
-    pkgs.runCommand "check-pull-literal-values" { nativeBuildInputs = [ pkgs.bash ]; } ''
+    pkgs.runCommand "check-pull-literal-values" {
+      nativeBuildInputs = [ pkgs.bash pkgs.openssl ];
+    } ''
       script=${host.config.nixfleet.ubuntu.system.pullMode}/nixfleet-pull
       awk '/^[[:space:]]*log\(\)/ { exit } { print }' "$script" > assignments
       VALUE=expanded bash -eu -c '
@@ -443,7 +446,7 @@ in
           "$HM_USER" "$HM_DOTFILES_PATH" "$HM_BRANCH" "$HM_SSH_KEY" "$HM_CONFIG_NAME"
       ' > actual
       diff -u - actual <<'EXPECTED'
-      /fixture repo's $VALUE
+      fixture repo's $VALUE
       fixture $VALUE
       -fixture $VALUE
       -fixture URL $VALUE
@@ -454,6 +457,50 @@ in
       /fixture ssh key' $VALUE
       fixture config $VALUE
       EXPECTED
+
+      export FIXTURE_ROOT="$PWD"
+      mkdir -p bin "fixture repo's \$VALUE"
+      sed -e '/export PATH=/d' \
+          -e "s|/var/log/nixfleet/pull.log|$PWD/pull.log|g" \
+          -e "s|/var/run/nixfleet-pull.lock|$PWD/pull.lock|g" "$script" > pull
+      cat > bin/git <<'SH'
+      #!/usr/bin/env bash
+      set -eu
+      test "$PWD" = "$FIXTURE_ROOT/fixture repo's \$VALUE"
+      case "$1" in
+        rev-parse) printf '%s\n' same ;;
+        fetch)
+          test "$#" = 4
+          test "$2" = --
+          test "$3" = origin
+          test "$4" = '-fixture $VALUE'
+          touch "$FIXTURE_ROOT/fetch-ok"
+          ;;
+        *) exit 1 ;;
+      esac
+      SH
+      cat > bin/flock <<'SH'
+      #!/usr/bin/env bash
+      exit 0
+      SH
+      cat > bin/curl <<'SH'
+      #!/usr/bin/env bash
+      set -eu
+      test "$#" = 11
+      test "$1 $2 $3 $4" = '-s -X POST --url'
+      test "$5" = '-fixture URL $VALUE'
+      test "$6" = -H
+      test "$7" = 'Content-Type: application/json'
+      test "$8" = -H
+      [[ "$9" = 'X-NixFleet-Signature: sha256='?* ]]
+      test "''${10}" = -d
+      [[ "''${11}" = *'"host":"fixture $VALUE"'* ]]
+      touch "$FIXTURE_ROOT/curl-ok"
+      SH
+      chmod +x bin/git bin/flock bin/curl
+      PATH="$PWD/bin:$PATH" VALUE=expanded bash pull
+      test -f fetch-ok
+      test -f curl-ok
       touch "$out"
     '';
 
