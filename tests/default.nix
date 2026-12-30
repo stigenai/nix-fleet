@@ -403,7 +403,7 @@ in
 
   pull-literal-values =
     let
-      host = mkNixFleetConfiguration {
+      fixture = enabled: mkNixFleetConfiguration {
         system = pkgs.stdenv.hostPlatform.system;
         modules = [
           {
@@ -420,12 +420,12 @@ in
               retryFailedApply = false;
               webhook = {
                 url = "-fixture URL $VALUE";
-                secret = "fixture key $VALUE";
+                secret = if enabled then "fixture key $VALUE" else null;
               };
               homeManager = {
-                enable = true;
+                enable = enabled;
                 user = "fixture user $VALUE";
-              dotfilesPath = "fixture dotfiles' $VALUE";
+                dotfilesPath = "fixture dotfiles' $VALUE";
                 branch = "-dotfiles $VALUE";
                 sshKeyPath = "fixture ssh key' $VALUE";
                 configName = "fixture config $VALUE";
@@ -438,7 +438,7 @@ in
     pkgs.runCommand "check-pull-literal-values" {
       nativeBuildInputs = [ pkgs.bash pkgs.openssl ];
     } ''
-      script=${host.config.nixfleet.ubuntu.system.pullMode}/nixfleet-pull
+      script=${(fixture true).config.nixfleet.ubuntu.system.pullMode}/nixfleet-pull
       awk '/^[[:space:]]*log\(\)/ { exit } { print }' "$script" > assignments
       VALUE=expanded bash -eu -c '
         source assignments
@@ -514,15 +514,17 @@ in
       cat > bin/curl <<'SH'
       #!/usr/bin/env bash
       set -eu
-      test "$#" = 11
       test "$1 $2 $3 $4" = '-s -X POST --url'
       test "$5" = '-fixture URL $VALUE'
       test "$6" = -H
       test "$7" = 'Content-Type: application/json'
-      test "$8" = -H
-      [[ "$9" = 'X-NixFleet-Signature: sha256='?* ]]
-      test "''${10}" = -d
-      [[ "''${11}" = *'"host":"fixture $VALUE"'* ]]
+      shift 7
+      if [[ "''${UNSIGNED:-}" != yes ]]; then
+        test "$1" = -H
+        [[ "$2" = 'X-NixFleet-Signature: sha256='?* ]]
+        shift 2
+      fi
+      [[ "$#" = 2 && "$1" = -d && "$2" = *'"host":"fixture $VALUE"'* ]]
       touch "$FIXTURE_ROOT/curl-ok"
       SH
       cat > bin/sudo <<'SH'
@@ -564,6 +566,16 @@ in
       FIXTURE_ROOT="$PWD/no-key" PATH="$PWD/bin:$PATH" VALUE=expanded bash pull-no-key
       test -f no-key/dotfiles-fetch-ok
       test -f no-key/switch-ok
+      mkdir unsigned
+      sed -e '/export PATH=/d' \
+          -e "s|/var/log/nixfleet/pull.log|$PWD/pull.log|g" \
+          -e "s|/var/run/nixfleet-pull.lock|$PWD/pull.lock|g" \
+          ${(fixture false).config.nixfleet.ubuntu.system.pullMode}/nixfleet-pull > pull-unsigned
+      UNSIGNED=yes FIXTURE_ROOT="$PWD/unsigned" PATH="$PWD/bin:$PATH" VALUE=expanded bash pull-unsigned
+      test -f unsigned/fetch-ok
+      test -f unsigned/curl-ok
+      test ! -e unsigned/dotfiles-fetch-ok
+      test ! -e unsigned/switch-ok
       touch "$out"
     '';
 
