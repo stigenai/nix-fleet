@@ -338,9 +338,10 @@ func TestPKIStatusSANs(t *testing.T) {
 			if err != nil {
 				t.Fatal(err)
 			}
-			if strings.Count(out, "\nh1 ") != 1 || strings.Contains(out, "ERROR") ||
+			_, rows, _ := strings.Cut(out, "\n"+strings.Repeat("-", 90)+"\n")
+			if strings.Count(rows, "\n") != 1 || !strings.HasPrefix(rows, "h1 ") || strings.Contains(out, "ERROR") ||
 				strings.Contains(out, "\nh2 forged") || strings.ContainsAny(out, "\x1b\x7f") ||
-				!strings.HasSuffix(out, " "+tc.want+"\n") {
+				!strings.HasSuffix(rows, " "+tc.want+"\n") {
 				t.Errorf("status = %q, want one h1 row with SAN column %q", out, tc.want)
 			}
 		})
