@@ -10,6 +10,7 @@ import (
 	"path/filepath"
 	"regexp"
 	"runtime"
+	"slices"
 	"strings"
 	"syscall"
 	"time"
@@ -787,6 +788,7 @@ func osUpdateCheckCmd() *cobra.Command {
 
 			fmt.Printf("Checking updates on %d host(s)...\n\n", len(targetHosts))
 
+			failed := 0
 			for _, host := range targetHosts {
 				if host.Base == inventory.BaseNixOS {
 					fmt.Printf("%s (nixos): managed via 'nixfleet nix update' / 'nixfleet apply'\n\n", host.Name)
@@ -795,13 +797,13 @@ func osUpdateCheckCmd() *cobra.Command {
 
 				driver, err := osupdate.DriverForBase(host.Base)
 				if err != nil {
-					fmt.Printf("%s: unsupported base %s - %v\n\n", host.Name, host.Base, err)
-					continue
+					return fmt.Errorf("%s: %w", host.Name, err)
 				}
 
 				client, err := pool.GetWithUser(ctx, host.Addr, host.SSHPort, host.SSHUser)
 				if err != nil {
 					fmt.Printf("%s: connection failed - %v\n", host.Name, err)
+					failed++
 					continue
 				}
 
@@ -811,6 +813,7 @@ func osUpdateCheckCmd() *cobra.Command {
 				})
 				if err != nil {
 					fmt.Printf("%s: check failed - %v\n", host.Name, err)
+					failed++
 					continue
 				}
 
@@ -861,6 +864,9 @@ func osUpdateCheckCmd() *cobra.Command {
 				fmt.Println()
 			}
 
+			if failed > 0 {
+				return fmt.Errorf("%d host(s) failed OS update check", failed)
+			}
 			return nil
 		},
 	}
@@ -1017,6 +1023,7 @@ Strategies:
 						}
 					}
 
+					rebootFailed := false
 					if result.RebootRequired {
 						fmt.Printf("  Reboot required\n")
 						if allowReboot {
@@ -1024,17 +1031,23 @@ Strategies:
 								fmt.Printf("  Scheduling reboot in %v...\n", rebootDelay)
 								if err := driver.ScheduleReboot(ctx, client, rebootDelay); err != nil {
 									fmt.Printf("  Failed to schedule reboot: %v\n", err)
+									rebootFailed = true
 								}
 							} else {
 								fmt.Printf("  Rebooting immediately...\n")
 								if err := driver.ScheduleReboot(ctx, client, 1*time.Minute); err != nil {
 									fmt.Printf("  Failed to schedule reboot: %v\n", err)
+									rebootFailed = true
 								}
 							}
 						}
 					}
 
-					totalUpdated++
+					if rebootFailed {
+						totalFailed++
+					} else {
+						totalUpdated++
+					}
 
 					// Cleanup old packages (safe no-op on Kairos)
 					if err := driver.Cleanup(ctx, client); err != nil {
@@ -1236,9 +1249,10 @@ any reboot flag. Use --reboot to schedule a coordinated reboot afterward.`,
 					}
 					if err := kd.ScheduleReboot(ctx, client, delay); err != nil {
 						fmt.Printf("%s: failed to schedule reboot: %v\n", host.Name, err)
-					} else {
-						fmt.Printf("%s: scheduled reboot in %v\n", host.Name, delay)
+						failed++
+						continue
 					}
+					fmt.Printf("%s: scheduled reboot in %v\n", host.Name, delay)
 				}
 				rolledBack++
 			}
@@ -1309,6 +1323,7 @@ Policies:
 
 			fmt.Printf("Configuring %s policy on %d host(s)...\n\n", policy, len(targetHosts))
 
+			failed := 0
 			for _, host := range targetHosts {
 				if !host.IsAptManaged() {
 					fmt.Printf("%s (%s): skipped (unattended-upgrades policy applies to apt-managed hosts only)\n", host.Name, host.Base)
@@ -1317,24 +1332,28 @@ Policies:
 
 				driver, err := osupdate.DriverForBase(host.Base)
 				if err != nil {
-					fmt.Printf("%s: failed - %v\n", host.Name, err)
-					continue
+					return fmt.Errorf("%s: %w", host.Name, err)
 				}
 
 				client, err := pool.GetWithUser(ctx, host.Addr, host.SSHPort, host.SSHUser)
 				if err != nil {
 					fmt.Printf("%s: connection failed - %v\n", host.Name, err)
+					failed++
 					continue
 				}
 
 				if err := driver.ConfigurePolicy(ctx, client, config); err != nil {
 					fmt.Printf("%s: failed - %v\n", host.Name, err)
+					failed++
 					continue
 				}
 
 				fmt.Printf("%s: OK\n", host.Name)
 			}
 
+			if failed > 0 {
+				return fmt.Errorf("%d host(s) failed update policy", failed)
+			}
 			return nil
 		},
 	}
@@ -1373,6 +1392,7 @@ func osUpdateHoldCmd() *cobra.Command {
 
 			fmt.Printf("Holding packages on %d host(s): %v\n\n", len(targetHosts), args)
 
+			failed := 0
 			for _, host := range targetHosts {
 				if !host.IsAptManaged() {
 					fmt.Printf("%s (%s): skipped (package holds require apt-managed host)\n", host.Name, host.Base)
@@ -1382,17 +1402,22 @@ func osUpdateHoldCmd() *cobra.Command {
 				client, err := pool.GetWithUser(ctx, host.Addr, host.SSHPort, host.SSHUser)
 				if err != nil {
 					fmt.Printf("%s: connection failed - %v\n", host.Name, err)
+					failed++
 					continue
 				}
 
 				if err := updater.HoldPackages(ctx, client, args); err != nil {
 					fmt.Printf("%s: failed - %v\n", host.Name, err)
+					failed++
 					continue
 				}
 
 				fmt.Printf("%s: OK\n", host.Name)
 			}
 
+			if failed > 0 {
+				return fmt.Errorf("%d host(s) failed package hold", failed)
+			}
 			return nil
 		},
 	}
@@ -1425,6 +1450,7 @@ func osUpdateUnholdCmd() *cobra.Command {
 
 			fmt.Printf("Removing hold from packages on %d host(s): %v\n\n", len(targetHosts), args)
 
+			failed := 0
 			for _, host := range targetHosts {
 				if !host.IsAptManaged() {
 					fmt.Printf("%s (%s): skipped (package holds require apt-managed host)\n", host.Name, host.Base)
@@ -1434,17 +1460,22 @@ func osUpdateUnholdCmd() *cobra.Command {
 				client, err := pool.GetWithUser(ctx, host.Addr, host.SSHPort, host.SSHUser)
 				if err != nil {
 					fmt.Printf("%s: connection failed - %v\n", host.Name, err)
+					failed++
 					continue
 				}
 
 				if err := updater.UnholdPackages(ctx, client, args); err != nil {
 					fmt.Printf("%s: failed - %v\n", host.Name, err)
+					failed++
 					continue
 				}
 
 				fmt.Printf("%s: OK\n", host.Name)
 			}
 
+			if failed > 0 {
+				return fmt.Errorf("%d host(s) failed package unhold", failed)
+			}
 			return nil
 		},
 	}
@@ -2306,21 +2337,27 @@ func cacheConfigureCmd() *cobra.Command {
 
 			fmt.Printf("Configuring cache on %d host(s)...\n\n", len(hosts))
 
+			failed := 0
 			for _, host := range hosts {
 				client, err := pool.GetWithUser(ctx, host.Addr, host.SSHPort, host.SSHUser)
 				if err != nil {
 					fmt.Printf("%s: connection failed - %v\n", host.Name, err)
+					failed++
 					continue
 				}
 
 				if err := mgr.ConfigureHostCache(ctx, client, host.Base); err != nil {
 					fmt.Printf("%s: failed - %v\n", host.Name, err)
+					failed++
 					continue
 				}
 
 				fmt.Printf("%s: OK\n", host.Name)
 			}
 
+			if failed > 0 {
+				return fmt.Errorf("%d host(s) failed cache configure", failed)
+			}
 			return nil
 		},
 	}
@@ -2425,22 +2462,30 @@ func secretsDeployCmd() *cobra.Command {
 			fmt.Printf("Note: Secret definitions should be in host config (nixfleet.secrets)\n")
 			fmt.Printf("Secrets directory: %s\n\n", secretsDir)
 
+			failed := 0
 			for _, host := range hosts {
 				client, err := pool.GetWithUser(ctx, host.Addr, host.SSHPort, host.SSHUser)
 				if err != nil {
 					fmt.Printf("%s: connection failed - %v\n", host.Name, err)
+					failed++
 					continue
 				}
 
 				// For now, just verify connectivity
 				// Full implementation would read secrets config from the host's nixfleet config
-				result, _ := client.Exec(ctx, "echo ok")
-				if result != nil && result.Stdout == "ok\n" {
+				result, err := client.Exec(ctx, "echo ok")
+				if err != nil || result.ExitCode != 0 || result.Stdout != "ok\n" {
+					fmt.Printf("%s: connection check failed\n", host.Name)
+					failed++
+				} else {
 					fmt.Printf("%s: ready (secrets would be deployed here)\n", host.Name)
 				}
 				_ = mgr // Use manager when secrets config is loaded
 			}
 
+			if failed > 0 {
+				return fmt.Errorf("%d host(s) failed secrets deploy", failed)
+			}
 			return nil
 		},
 	}
@@ -2941,11 +2986,12 @@ func driftCheckCmd() *cobra.Command {
 
 			fmt.Printf("Checking drift on %d host(s)...\n\n", len(hosts))
 
-			totalDrift := 0
+			totalDrift, failedHosts := 0, 0
 			for _, host := range hosts {
 				client, err := pool.GetWithUser(ctx, host.Addr, host.SSHPort, host.SSHUser)
 				if err != nil {
 					fmt.Printf("%s: connection failed - %v\n", host.Name, err)
+					failedHosts++
 					continue
 				}
 
@@ -2953,6 +2999,7 @@ func driftCheckCmd() *cobra.Command {
 				hostState, err := stateMgr.ReadState(ctx, client)
 				if err != nil {
 					fmt.Printf("%s: failed to read state - %v\n", host.Name, err)
+					failedHosts++
 					continue
 				}
 
@@ -2965,6 +3012,7 @@ func driftCheckCmd() *cobra.Command {
 				results, err := stateMgr.CheckDrift(ctx, client, hostState.ManagedFiles)
 				if err != nil {
 					fmt.Printf("%s: drift check failed - %v\n", host.Name, err)
+					failedHosts++
 					continue
 				}
 
@@ -3019,10 +3067,13 @@ func driftCheckCmd() *cobra.Command {
 			if totalDrift > 0 {
 				fmt.Printf("Total: %d file(s) with drift detected\n", totalDrift)
 				fmt.Println("Run 'nixfleet drift fix' to remediate drift")
-			} else {
+			} else if failedHosts == 0 {
 				fmt.Println("No drift detected across all hosts")
 			}
 
+			if failedHosts > 0 {
+				return fmt.Errorf("%d host(s) failed drift check", failedHosts)
+			}
 			return nil
 		},
 	}
@@ -3057,10 +3108,12 @@ a full re-apply is recommended as file contents come from the Nix store.`,
 
 			fmt.Printf("Fixing drift on %d host(s)...\n\n", len(hosts))
 
+			failedHosts := 0
 			for _, host := range hosts {
 				client, err := pool.GetWithUser(ctx, host.Addr, host.SSHPort, host.SSHUser)
 				if err != nil {
 					fmt.Printf("%s: connection failed - %v\n", host.Name, err)
+					failedHosts++
 					continue
 				}
 
@@ -3068,6 +3121,7 @@ a full re-apply is recommended as file contents come from the Nix store.`,
 				hostState, err := stateMgr.ReadState(ctx, client)
 				if err != nil {
 					fmt.Printf("%s: failed to read state - %v\n", host.Name, err)
+					failedHosts++
 					continue
 				}
 
@@ -3080,29 +3134,23 @@ a full re-apply is recommended as file contents come from the Nix store.`,
 				results, err := stateMgr.CheckDrift(ctx, client, hostState.ManagedFiles)
 				if err != nil {
 					fmt.Printf("%s: drift check failed - %v\n", host.Name, err)
+					failedHosts++
 					continue
-				}
-
-				// Filter results if specific files requested
-				if len(filesOnly) > 0 {
-					filtered := make([]state.DriftResult, 0)
-					fileSet := make(map[string]bool)
-					for _, f := range filesOnly {
-						fileSet[f] = true
-					}
-					for _, r := range results {
-						if fileSet[r.Path] {
-							filtered = append(filtered, r)
-						}
-					}
-					results = filtered
 				}
 
 				// Fix drift
 				fixed := 0
 				skipped := 0
+				failed := 0
+				var unresolved []string // drift that stays on the host
 				for _, r := range results {
 					if !r.HasDrift() {
+						continue
+					}
+
+					// --files limits the repairs, not the saved drift state
+					if len(filesOnly) > 0 && !slices.Contains(filesOnly, r.Path) {
+						unresolved = append(unresolved, r.Path)
 						continue
 					}
 
@@ -3114,12 +3162,14 @@ a full re-apply is recommended as file contents come from the Nix store.`,
 					if r.Status == state.DriftStatusContentChanged {
 						fmt.Printf("%s: %s - content changed, run 'nixfleet apply' to restore\n", host.Name, r.Path)
 						skipped++
+						unresolved = append(unresolved, r.Path)
 						continue
 					}
 
 					if r.Status == state.DriftStatusMissing {
 						fmt.Printf("%s: %s - file missing, run 'nixfleet apply' to restore\n", host.Name, r.Path)
 						skipped++
+						unresolved = append(unresolved, r.Path)
 						continue
 					}
 
@@ -3127,6 +3177,8 @@ a full re-apply is recommended as file contents come from the Nix store.`,
 					if r.Status == state.DriftStatusPermissionsChanged {
 						if err := stateMgr.FixDrift(ctx, client, r, nil); err != nil {
 							fmt.Printf("%s: failed to fix %s - %v\n", host.Name, r.Path, err)
+							failed++
+							unresolved = append(unresolved, r.Path)
 							continue
 						}
 						fmt.Printf("%s: fixed permissions on %s\n", host.Name, r.Path)
@@ -3138,20 +3190,18 @@ a full re-apply is recommended as file contents come from the Nix store.`,
 					continue
 				}
 
-				if fixed > 0 || skipped > 0 {
+				if failed > 0 {
+					failedHosts++
+					fmt.Printf("%s: %d fixed, %d require re-apply, %d failed\n", host.Name, fixed, skipped, failed)
+				} else if fixed > 0 || skipped > 0 {
 					fmt.Printf("%s: %d fixed, %d require re-apply\n", host.Name, fixed, skipped)
 				} else {
 					fmt.Printf("%s: no drift to fix\n", host.Name)
 				}
 
 				// Update state
-				hostState.DriftDetected = skipped > 0
-				hostState.DriftFiles = nil
-				for _, r := range results {
-					if r.Status == state.DriftStatusContentChanged || r.Status == state.DriftStatusMissing {
-						hostState.DriftFiles = append(hostState.DriftFiles, r.Path)
-					}
-				}
+				hostState.DriftDetected = len(unresolved) > 0
+				hostState.DriftFiles = unresolved
 				hostState.LastDriftCheck = time.Now()
 				if err := stateMgr.WriteState(ctx, client, hostState); err != nil {
 					fmt.Printf("  warning: failed to save state - %v\n", err)
@@ -3160,6 +3210,9 @@ a full re-apply is recommended as file contents come from the Nix store.`,
 				fmt.Println()
 			}
 
+			if failedHosts > 0 {
+				return fmt.Errorf("%d host(s) failed drift fix", failedHosts)
+			}
 			return nil
 		},
 	}
