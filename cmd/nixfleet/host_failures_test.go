@@ -335,7 +335,7 @@ func TestHostFailures(t *testing.T) {
 			if err != nil || !strings.Contains(out, "/etc/x") || count(commands, "stat -L") != 0 {
 				t.Fatalf("%s: %v %q\n%s", verb, err, commands, out)
 			}
-			if verb == "fix" && count(commands, `chmod 644 '\''/etc/x'\''`) != 1 {
+			if verb == "fix" && count(commands, `chmod -- '\''644'\'' '\''/etc/x'\''`) != 1 {
 				t.Fatalf("no repair: %q\n%s", commands, out)
 			}
 		}
@@ -383,7 +383,7 @@ func TestHostFailures(t *testing.T) {
 		}
 	})
 
-	for _, step := range []string{`chmod 644 '\''/etc/x'\''`, `chown root:root '\''/etc/x'\''`} {
+	for _, step := range []string{`chmod -- '\''644'\'' '\''/etc/x'\''`, `chown -- '\''root:root'\'' '\''/etc/x'\''`} {
 		t.Run("DriftFix/"+step, func(t *testing.T) {
 			replies := permissionDrift(t, "/etc/x", "/etc/y")
 			out, commands, err := run(t, []string{step}, "ubuntu", []string{"h1"}, replies, fix)
@@ -392,7 +392,7 @@ func TestHostFailures(t *testing.T) {
 				!strings.Contains(out, "failed to fix /etc/x") || !strings.Contains(out, "fixed permissions on /etc/y") {
 				t.Fatalf("output:\n%s", out)
 			}
-			if strings.HasPrefix(step, "chmod") && count(commands, `chown root:root '\''/etc/x'\''`) != 0 {
+			if strings.HasPrefix(step, "chmod") && count(commands, `chown -- '\''root:root'\'' '\''/etc/x'\''`) != 0 {
 				t.Fatalf("chown after a failed chmod: %q", commands)
 			}
 			if hs := writtenState(t, commands); !hs.DriftDetected || !slices.Equal(hs.DriftFiles, []string{"/etc/x"}) {
@@ -402,9 +402,9 @@ func TestHostFailures(t *testing.T) {
 	}
 
 	t.Run("DriftFix/two files, one host", func(t *testing.T) {
-		out, commands, err := run(t, []string{"chmod 644 "}, "ubuntu", []string{"h1"}, permissionDrift(t, "/etc/x", "/etc/y"), fix)
+		out, commands, err := run(t, []string{`chmod -- '\''644'\'' `}, "ubuntu", []string{"h1"}, permissionDrift(t, "/etc/x", "/etc/y"), fix)
 		wantFailed(t, out, err, "1 host(s) failed")
-		if count(commands, `chmod 644 '\''/etc/`) != 2 || !strings.Contains(out, "h1: 0 fixed, 0 require re-apply, 2 failed") {
+		if count(commands, `chmod -- '\''644'\'' '\''/etc/`) != 2 || !strings.Contains(out, "h1: 0 fixed, 0 require re-apply, 2 failed") {
 			t.Fatalf("sent %q\n%s", commands, out)
 		}
 		if hs := writtenState(t, commands); !hs.DriftDetected || len(hs.DriftFiles) != 2 {
@@ -421,14 +421,14 @@ func TestHostFailures(t *testing.T) {
 		}{
 			{"/etc/x", nil, 1, []string{"/etc/y"}},
 			{"/etc/none", nil, 0, []string{"/etc/x", "/etc/y"}},
-			{"/etc/x", []string{"chmod 644 "}, 1, []string{"/etc/x", "/etc/y"}},
+			{"/etc/x", []string{`chmod -- '\''644'\'' `}, 1, []string{"/etc/x", "/etc/y"}},
 		} {
 			args := append(slices.Clone(fix), "--files", tt.file)
 			out, commands, err := run(t, tt.fail, "ubuntu", []string{"h1"}, permissionDrift(t, "/etc/x", "/etc/y"), args)
 			if (err != nil) != (tt.fail != nil) {
 				t.Fatalf("%s %q: %v\n%s", tt.file, tt.fail, err, out)
 			}
-			if count(commands, `chmod 644 '\''/etc/x'\''`) != tt.repaired || count(commands, `chmod 644 '\''/etc/y'\''`) != 0 {
+			if count(commands, `chmod -- '\''644'\'' '\''/etc/x'\''`) != tt.repaired || count(commands, `chmod -- '\''644'\'' '\''/etc/y'\''`) != 0 {
 				t.Fatalf("%s: sent %q", tt.file, commands)
 			}
 			hs := writtenState(t, commands)
@@ -440,7 +440,7 @@ func TestHostFailures(t *testing.T) {
 		args := append(slices.Clone(fix), "--files", "/etc/x", "--dry-run")
 		out, commands, err := run(t, nil, "ubuntu", []string{"h1"}, permissionDrift(t, "/etc/x", "/etc/y"), args)
 		if err != nil || strings.Contains(out, "would fix /etc/y") || !strings.Contains(out, "would fix /etc/x") ||
-			count(commands, "chmod 644") != 0 || count(commands, "NIXFLEET_STATE") != 0 {
+			count(commands, `chmod -- '\''644'\''`) != 0 || count(commands, "NIXFLEET_STATE") != 0 {
 			t.Fatalf("dry run: %v %q\n%s", err, commands, out)
 		}
 	})
@@ -454,7 +454,7 @@ func TestHostFailures(t *testing.T) {
 			t.Fatalf("state: %v %q", hs.DriftDetected, hs.DriftFiles)
 		}
 		filtered := append(slices.Clone(fix), "--files", "/etc/none")
-		if out, commands, err = run(t, []string{"chmod 644"}, "ubuntu", []string{"h1"}, permissionDrift(t, "/etc/x"), filtered); err != nil || count(commands, "chmod 644") != 0 {
+		if out, commands, err = run(t, []string{`chmod -- '\''644'\''`}, "ubuntu", []string{"h1"}, permissionDrift(t, "/etc/x"), filtered); err != nil || count(commands, `chmod -- '\''644'\''`) != 0 {
 			t.Fatalf("filtered: %v %q\n%s", err, commands, out)
 		}
 		if out, _, err = run(t, []string{"NIXFLEET_STATE"}, "ubuntu", []string{"h1"}, permissionDrift(t, "/etc/x"), fix); err != nil {

@@ -5,6 +5,7 @@
   go,
   installShellFiles,
   nodejs,
+  gitMinimal,
   gitCommit ? "",
   gitTag ? "",
 }:
@@ -23,7 +24,10 @@ buildGoModule rec {
   vendorHash = null;
 
   nativeBuildInputs = [ installShellFiles ];
-  nativeCheckInputs = [ nodejs ];
+  nativeCheckInputs = [
+    gitMinimal
+    nodejs
+  ];
 
   ldflags = [
     "-s"

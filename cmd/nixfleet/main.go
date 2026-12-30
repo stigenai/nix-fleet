@@ -1518,6 +1518,12 @@ Always serial — one host at a time — to protect shared services.`,
 		RunE: func(cmd *cobra.Command, args []string) error {
 			ctx := cmd.Context()
 
+			if nextCodename != "" {
+				if err := osupdate.ValidateCodename(nextCodename); err != nil {
+					return fmt.Errorf("--next-codename: %w", err)
+				}
+			}
+
 			_, hosts, err := loadInventoryAndHosts(ctx)
 			if err != nil {
 				return err
@@ -1546,7 +1552,12 @@ Always serial — one host at a time — to protect shared services.`,
 
 			preHookFull := preHook
 			if len(stopUnits) > 0 {
-				stop := fmt.Sprintf("systemctl stop %s || true", strings.Join(stopUnits, " "))
+				// Fields keeps "a.service b.service" in one flag as two units.
+				units := strings.Fields(strings.Join(stopUnits, " "))
+				for i := range units {
+					units[i] = ssh.ShellQuote(units[i])
+				}
+				stop := fmt.Sprintf("systemctl stop -- %s || true", strings.Join(units, " "))
 				if preHookFull != "" {
 					preHookFull = stop + "; " + preHookFull
 				} else {
@@ -4919,7 +4930,8 @@ Examples:
 				}
 
 				// Create PKI directory
-				mkdirCmd := fmt.Sprintf("sudo mkdir -p %s && sudo chmod 755 %s", destDir, destDir)
+				dir := ssh.ShellQuote(destDir)
+				mkdirCmd := fmt.Sprintf("sudo mkdir -p -- %s && sudo chmod -- 755 %s", dir, dir)
 				mkdirResult, err := client.Exec(ctx, mkdirCmd)
 				if err == nil && mkdirResult.ExitCode != 0 {
 					err = fmt.Errorf("remote exit status %d", mkdirResult.ExitCode)
@@ -4944,7 +4956,7 @@ Examples:
 					updateCmd := ""
 					switch inventory.NormalizeBase(host.Base) {
 					case "ubuntu":
-						updateCmd = fmt.Sprintf("sudo cp %s /usr/local/share/ca-certificates/nixfleet-ca.crt && sudo update-ca-certificates", caCertDest)
+						updateCmd = fmt.Sprintf("sudo cp -- %s /usr/local/share/ca-certificates/nixfleet-ca.crt && sudo update-ca-certificates", ssh.ShellQuote(caCertDest))
 					case "nixos", "darwin":
 						// NixOS/darwin handle this differently via configuration
 						updateCmd = ""
@@ -6133,7 +6145,7 @@ spec:
 			fmt.Println("\nGenerating join tokens...")
 
 			// Generate worker token
-			workerTokenCmd := fmt.Sprintf("sudo k0s token create --role=worker --expiry=%s", tokenExpiry)
+			workerTokenCmd := fmt.Sprintf("sudo k0s token create --role=worker --expiry=%s", ssh.ShellQuote(tokenExpiry))
 			workerTokenResult, err := client.Exec(ctx, workerTokenCmd)
 			if err != nil {
 				return fmt.Errorf("generating worker token: %w", err)
@@ -6144,7 +6156,7 @@ spec:
 			workerToken := strings.TrimSpace(workerTokenResult.Stdout)
 
 			// Generate controller token
-			controllerTokenCmd := fmt.Sprintf("sudo k0s token create --role=controller --expiry=%s", tokenExpiry)
+			controllerTokenCmd := fmt.Sprintf("sudo k0s token create --role=controller --expiry=%s", ssh.ShellQuote(tokenExpiry))
 			controllerTokenResult, err := client.Exec(ctx, controllerTokenCmd)
 			if err != nil {
 				return fmt.Errorf("generating controller token: %w", err)
@@ -6598,7 +6610,7 @@ Use this to rotate tokens or generate tokens with different expiry.`,
 				return fmt.Errorf("connecting to %s: %w", host.Name, err)
 			}
 
-			tokenCmd := fmt.Sprintf("sudo k0s token create --role=%s --expiry=%s", role, expiry)
+			tokenCmd := fmt.Sprintf("sudo k0s token create --role=%s --expiry=%s", ssh.ShellQuote(role), ssh.ShellQuote(expiry))
 			tokenResult, err := client.Exec(ctx, tokenCmd)
 			if err != nil || tokenResult.ExitCode != 0 {
 				return fmt.Errorf("generating token: %w", err)
@@ -6741,8 +6753,8 @@ Examples:
 			fmt.Printf("Deploying Fleet CA secret to %s...\n", hostName)
 
 			// Apply the secret via k0s kubectl
-			applyCmd := fmt.Sprintf("echo '%s' | sudo k0s kubectl apply -f -", string(secretJSON))
-			result, err := client.Exec(ctx, applyCmd)
+			// stdin, not argv: the secret holds the CA private key.
+			result, err := client.ExecStdin(ctx, "sudo k0s kubectl apply -f -", secretJSON)
 			if err != nil {
 				return fmt.Errorf("applying secret: %w", err)
 			}
@@ -6757,8 +6769,9 @@ Examples:
 				fmt.Printf("Verifying ClusterIssuer %s...\n", issuerName)
 
 				// Wait for issuer to be ready (up to 30 seconds)
+				issuer := ssh.ShellQuote(issuerName)
 				for i := 0; i < 15; i++ {
-					checkCmd := fmt.Sprintf("sudo k0s kubectl get clusterissuer %s -o jsonpath='{.status.conditions[?(@.type==\"Ready\")].status}'", issuerName)
+					checkCmd := fmt.Sprintf("sudo k0s kubectl get clusterissuer -o jsonpath='{.status.conditions[?(@.type==\"Ready\")].status}' -- %s", issuer)
 					result, err := client.Exec(ctx, checkCmd)
 					if err == nil && result.ExitCode == 0 {
 						status := strings.Trim(result.Stdout, "'")
@@ -6772,7 +6785,7 @@ Examples:
 
 				// Get more details on failure. Exec returns a nil result with its
 				// error, so the detail is best effort.
-				describeCmd := fmt.Sprintf("sudo k0s kubectl describe clusterissuer %s", issuerName)
+				describeCmd := fmt.Sprintf("sudo k0s kubectl describe clusterissuer -- %s", issuer)
 				detail := ""
 				if result, err := client.Exec(ctx, describeCmd); err == nil && result != nil {
 					detail = result.Stdout

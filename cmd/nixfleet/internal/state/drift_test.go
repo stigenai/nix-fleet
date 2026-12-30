@@ -15,7 +15,7 @@ import (
 // pipeline's exit status came from cut (always 0) instead of sha256sum.
 func TestCheckDriftMissingFile(t *testing.T) {
 	client := ssh.NewMockClient()
-	client.RegisterCommandOutput("sha256sum '/etc/gone.conf'", "", 1)
+	client.RegisterCommandOutput("sha256sum -- '/etc/gone.conf'", "", 1)
 
 	results, err := NewManager().CheckDrift(context.Background(), client, map[string]FileState{
 		"/etc/gone.conf": {Path: "/etc/gone.conf", Hash: "abc", Mode: "0644", Owner: "root", Group: "root"},
@@ -43,7 +43,7 @@ func TestCheckDriftMissingFile(t *testing.T) {
 // some coreutils builds) is missing, not an empty-hash content change.
 func TestCheckDriftEmptyHashOutput(t *testing.T) {
 	client := ssh.NewMockClient()
-	client.RegisterCommandOutput("sha256sum '/etc/empty.conf'", "\n", 0)
+	client.RegisterCommandOutput("sha256sum -- '/etc/empty.conf'", "\n", 0)
 
 	results, err := NewManager().CheckDrift(context.Background(), client, map[string]FileState{
 		"/etc/empty.conf": {Path: "/etc/empty.conf", Hash: "abc"},
@@ -60,8 +60,8 @@ func TestCheckDriftEmptyHashOutput(t *testing.T) {
 // matches is not drift.
 func TestCheckDriftParsesHashAndPermissions(t *testing.T) {
 	client := ssh.NewMockClient()
-	client.RegisterCommandOutput("sha256sum '/etc/ok.conf'", "deadbeef  /etc/ok.conf\n", 0)
-	client.RegisterCommandOutput("stat -c '%a %U %G' '/etc/ok.conf'", "644 root root\n", 0)
+	client.RegisterCommandOutput("sha256sum -- '/etc/ok.conf'", "deadbeef  /etc/ok.conf\n", 0)
+	client.RegisterCommandOutput("stat -c '%a %U %G' -- '/etc/ok.conf'", "644 root root\n", 0)
 
 	results, err := NewManager().CheckDrift(context.Background(), client, map[string]FileState{
 		"/etc/ok.conf": {Path: "/etc/ok.conf", Hash: "deadbeef", Mode: "644", Owner: "root", Group: "root"},
@@ -106,12 +106,12 @@ func TestCheckDriftProbeReplies(t *testing.T) {
 		sent   []string
 	}{
 		{false, []string{
-			"sha256sum '/etc/x' 2>/dev/null",
-			"stat -c '%a %U %G' '/etc/x' 2>/dev/null || stat -f '%Lp %Su %Sg' '/etc/x' 2>/dev/null",
+			"sha256sum -- '/etc/x' 2>/dev/null",
+			"stat -c '%a %U %G' -- '/etc/x' 2>/dev/null || stat -f '%Lp %Su %Sg' -- '/etc/x' 2>/dev/null",
 		}},
 		{true, []string{
-			"if command -v sha256sum >/dev/null; then sha256sum '/etc/x'; else shasum -a 256 '/etc/x'; fi",
-			"stat -L -c '%a %U %G' '/etc/x' 2>/dev/null || stat -L -f '%Lp %Su %Sg' '/etc/x' 2>/dev/null",
+			"if command -v sha256sum >/dev/null; then sha256sum -- '/etc/x'; else shasum -a 256 -- '/etc/x'; fi",
+			"stat -L -c '%a %U %G' -- '/etc/x' 2>/dev/null || stat -L -f '%Lp %Su %Sg' -- '/etc/x' 2>/dev/null",
 		}},
 	}
 	for name, tt := range map[string]struct {
@@ -158,11 +158,11 @@ func TestDriftPathArguments(t *testing.T) {
 		hash, stat string
 	}{
 		{false,
-			"sha256sum " + word + " 2>/dev/null",
-			"stat -c '%a %U %G' " + word + " 2>/dev/null || stat -f '%Lp %Su %Sg' " + word + " 2>/dev/null"},
+			"sha256sum -- " + word + " 2>/dev/null",
+			"stat -c '%a %U %G' -- " + word + " 2>/dev/null || stat -f '%Lp %Su %Sg' -- " + word + " 2>/dev/null"},
 		{true,
-			"if command -v sha256sum >/dev/null; then sha256sum " + word + "; else shasum -a 256 " + word + "; fi",
-			"stat -L -c '%a %U %G' " + word + " 2>/dev/null || stat -L -f '%Lp %Su %Sg' " + word + " 2>/dev/null"},
+			"if command -v sha256sum >/dev/null; then sha256sum -- " + word + "; else shasum -a 256 -- " + word + "; fi",
+			"stat -L -c '%a %U %G' -- " + word + " 2>/dev/null || stat -L -f '%Lp %Su %Sg' -- " + word + " 2>/dev/null"},
 	} {
 		probe := &probeExec{hash: &ssh.ExecResult{Stdout: "abc  f\n"}, stat: &ssh.ExecResult{Stdout: "600 root root\n"}}
 		m := NewManager()
@@ -175,7 +175,7 @@ func TestDriftPathArguments(t *testing.T) {
 		if err := m.FixDrift(context.Background(), probe, results[0], nil); err != nil {
 			t.Fatalf("follow %v: FixDrift: %v", tt.follow, err)
 		}
-		want := []string{tt.hash, tt.stat, "chmod 644 " + word, "chown root:root " + word}
+		want := []string{tt.hash, tt.stat, "chmod -- '644' " + word, "chown -- 'root:root' " + word}
 		if !slices.Equal(probe.sent, want) {
 			t.Errorf("follow %v: sent %q, want %q", tt.follow, probe.sent, want)
 		}

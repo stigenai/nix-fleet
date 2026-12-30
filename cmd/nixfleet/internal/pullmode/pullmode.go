@@ -121,6 +121,9 @@ func NewInstaller() *Installer {
 
 // Install sets up pull mode on a host
 func (i *Installer) Install(ctx context.Context, client *ssh.Client, config Config) error {
+	if err := validateSSHKeyPath(config.SSHKeyPath); err != nil {
+		return err
+	}
 	if err := ValidateInterval(config.Interval); err != nil {
 		return err
 	}
@@ -283,11 +286,12 @@ Host github.com
 }
 
 func (i *Installer) setupRepository(ctx context.Context, client Execer, config Config) error {
+	q := ssh.ShellQuote
 	// Check if repo exists. ExecSudo returns a nil result with its error, so
 	// this has to be checked before ExitCode is read: a dropped connection
 	// would otherwise panic, and `test -d` exiting non-zero is the normal
 	// "clone it" path, not a failure.
-	checkCmd := fmt.Sprintf("test -d %s/.git", config.RepoPath)
+	checkCmd := fmt.Sprintf("test -d %s", q(config.RepoPath+"/.git"))
 	result, err := client.ExecSudo(ctx, checkCmd)
 	if err != nil {
 		return fmt.Errorf("checking for an existing repository: %w", err)
@@ -295,7 +299,8 @@ func (i *Installer) setupRepository(ctx context.Context, client Execer, config C
 
 	if result.ExitCode != 0 {
 		// Clone repository
-		cloneCmd := fmt.Sprintf("git clone -b %s %s %s", config.Branch, config.RepoURL, config.RepoPath)
+		// "--" stops a URL or path that starts with "-" from being an option.
+		cloneCmd := fmt.Sprintf("git clone -b %s -- %s %s", q(config.Branch), q(config.RepoURL), q(config.RepoPath))
 		result, err := client.ExecSudo(ctx, cloneCmd)
 		if err != nil {
 			return err
@@ -304,8 +309,9 @@ func (i *Installer) setupRepository(ctx context.Context, client Execer, config C
 			return fmt.Errorf("git clone failed: %s", result.Stderr)
 		}
 	} else {
-		// Update repository (wrap in bash because cd is a shell builtin)
-		updateCmd := fmt.Sprintf("bash -c 'cd %s && git fetch origin && git reset --hard origin/%s'", config.RepoPath, config.Branch)
+		// Update repository
+		repo := q(config.RepoPath)
+		updateCmd := fmt.Sprintf("git -C %s fetch origin && git -C %s reset --hard %s", repo, repo, q("origin/"+config.Branch))
 		result, err := client.ExecSudo(ctx, updateCmd)
 		if err != nil {
 			return err
@@ -409,21 +415,23 @@ set -euo pipefail
 # Ensure nix is in PATH (for manual runs outside systemd)
 export PATH="/nix/var/nix/profiles/default/bin:/nix/var/nix/profiles/nixfleet/system/bin:$PATH"
 
-REPO_PATH="{{.RepoPath}}"
-HOST_NAME="{{.HostName}}"
-BRANCH="{{.Branch}}"
+REPO_PATH={{shellQuote .RepoPath}}
+HOST_NAME={{shellQuote .HostName}}
+BRANCH={{shellQuote .Branch}}
 LOG_FILE="/var/log/nixfleet/pull.log"
 LOCK_FILE="/var/run/nixfleet-pull.lock"
-{{if .WebhookURL}}WEBHOOK_URL="{{.WebhookURL}}"{{end}}
-{{if .WebhookSecret}}WEBHOOK_SECRET="{{.WebhookSecret}}"{{end}}
+{{if .WebhookURL}}WEBHOOK_URL={{shellQuote .WebhookURL}}{{end}}
+{{if .WebhookSecret}}WEBHOOK_SECRET={{shellQuote .WebhookSecret}}{{end}}
 {{if .HomeManager}}
 # Home-manager configuration
 HM_ENABLED=true
-HM_USER="{{.HomeManager.User}}"
-HM_DOTFILES_PATH="{{.HomeManager.DotfilesPath}}"
-HM_BRANCH="{{.HomeManager.Branch}}"
-HM_SSH_KEY="{{.HomeManager.SSHKeyPath}}"
-HM_CONFIG_NAME="{{.HomeManager.ConfigName}}"
+HM_USER={{shellQuote .HomeManager.User}}
+HM_DOTFILES_PATH={{shellQuote .HomeManager.DotfilesPath}}
+HM_BRANCH={{shellQuote .HomeManager.Branch}}
+HM_SSH_KEY={{shellQuote .HomeManager.SSHKeyPath}}
+HM_CONFIG_NAME={{shellQuote .HomeManager.ConfigName}}
+# git gives GIT_SSH_COMMAND to sh, so the key path has quotes for that shell too.
+HM_GIT_SSH_COMMAND={{shellQuote (printf "ssh -i %s -o IdentitiesOnly=yes -o ControlPath=none -o StrictHostKeyChecking=accept-new" (shellQuote .HomeManager.SSHKeyPath))}}
 {{else}}
 HM_ENABLED=false
 {{end}}
@@ -444,12 +452,12 @@ notify() {
     {{else}}
     local signature=$(echo -n "$payload" | openssl dgst -sha256 -hmac "$WEBHOOK_SECRET" | awk '{print $2}')
     {{end}}
-    curl -s -X POST "$WEBHOOK_URL" \
+    curl -s -X POST --url "$WEBHOOK_URL" \
         -H "Content-Type: application/json" \
         -H "X-NixFleet-Signature: sha256=$signature" \
         -d "$payload" || true
     {{else}}
-    curl -s -X POST "$WEBHOOK_URL" \
+    curl -s -X POST --url "$WEBHOOK_URL" \
         -H "Content-Type: application/json" \
         -d "$payload" || true
     {{end}}
@@ -477,7 +485,7 @@ cd "$REPO_PATH"
 OLD_COMMIT=$(git rev-parse HEAD)
 log "NixFleet current commit: $OLD_COMMIT"
 
-git fetch origin "$BRANCH" 2>&1 | tee -a "$LOG_FILE"
+git fetch -- origin "$BRANCH" 2>&1 | tee -a "$LOG_FILE"
 NEW_COMMIT=$(git rev-parse "origin/$BRANCH")
 
 APPLIED_COMMIT="$OLD_COMMIT"
@@ -499,10 +507,10 @@ if [ "$HM_ENABLED" = "true" ] && [ -d "$HM_DOTFILES_PATH/.git" ]; then
     # Fetch as root with deploy key, then compare
     # Note: -o ControlPath=none prevents SSH multiplexing which can cause key conflicts
     if [ -n "$HM_SSH_KEY" ] && [ -f "$HM_SSH_KEY" ]; then
-        GIT_SSH_COMMAND="ssh -i $HM_SSH_KEY -o IdentitiesOnly=yes -o ControlPath=none -o StrictHostKeyChecking=accept-new" \
-            git -C "$HM_DOTFILES_PATH" fetch origin "$HM_BRANCH" 2>&1 | tee -a "$LOG_FILE"
+        GIT_SSH_COMMAND="$HM_GIT_SSH_COMMAND" \
+            git -C "$HM_DOTFILES_PATH" fetch -- origin "$HM_BRANCH" 2>&1 | tee -a "$LOG_FILE"
     else
-        sudo -u "$HM_USER" git -C "$HM_DOTFILES_PATH" fetch origin "$HM_BRANCH" 2>&1 | tee -a "$LOG_FILE"
+        sudo -u "$HM_USER" git -C "$HM_DOTFILES_PATH" fetch -- origin "$HM_BRANCH" 2>&1 | tee -a "$LOG_FILE"
     fi
 
     NEW_DOTFILES=$(cd "$HM_DOTFILES_PATH" && git rev-parse "origin/$HM_BRANCH")
@@ -575,13 +583,14 @@ if [ "$HM_ENABLED" = "true" ] && [ "$DOTFILES_CHANGED" = "true" ]; then
     chown -R "$HM_USER:$HM_USER" "$HM_DOTFILES_PATH"
 
     log "Running home-manager switch for $HM_USER..."
-    if sudo -u "$HM_USER" bash -c "
-        export PATH=/nix/var/nix/profiles/default/bin:\$PATH
-        export HOME=/home/$HM_USER
+    # The values are arguments, so the inner shell does not parse them.
+    if sudo -u "$HM_USER" bash -c '
+        export PATH=/nix/var/nix/profiles/default/bin:$PATH
+        export HOME="/home/$1"
         export NIX_PATH=nixpkgs=flake:nixpkgs
-        cd '$HM_DOTFILES_PATH'
-        nix run home-manager -- switch --flake '.#$HM_CONFIG_NAME' -b backup 2>&1
-    " | tee -a "$LOG_FILE"; then
+        cd "$2" || exit 1
+        nix run home-manager -- switch --flake ".#$3" -b backup 2>&1
+    ' nixfleet-pull "$HM_USER" "$HM_DOTFILES_PATH" "$HM_CONFIG_NAME" | tee -a "$LOG_FILE"; then
         log "Successfully applied dotfiles for $HM_USER"
     else
         log "WARNING: home-manager switch failed for $HM_USER"
@@ -594,8 +603,7 @@ if [ "$HM_ENABLED" = "true" ] && [ "$DOTFILES_CHANGED" = "true" ]; then
     HM_FILES="/home/$HM_USER/.local/state/nix/profiles/home-manager/home-files"
     if [ -d "$HM_FILES" ]; then
         sudo -u "$HM_USER" bash -c '
-            HM_FILES="'"$HM_FILES"'"
-            cd "$HM_FILES"
+            cd "$1" || exit 1
             for f in .* *; do
                 case "$f" in .|..) continue;; esac
                 target="$HOME/$f"
@@ -607,7 +615,7 @@ if [ "$HM_ENABLED" = "true" ] && [ "$DOTFILES_CHANGED" = "true" ]; then
             # Also handle .config directory
             if [ -d .config ]; then
                 mkdir -p "$HOME/.config"
-                cd .config
+                cd .config || exit 1
                 for f in *; do
                     target="$HOME/.config/$f"
                     if [ ! -e "$target" ] && [ ! -L "$target" ]; then
@@ -616,7 +624,7 @@ if [ "$HM_ENABLED" = "true" ] && [ "$DOTFILES_CHANGED" = "true" ]; then
                     fi
                 done
             fi
-        ' 2>&1 | tee -a "$LOG_FILE"
+        ' nixfleet-pull "$HM_FILES" 2>&1 | tee -a "$LOG_FILE"
         log "Symlink check completed"
     fi
 fi
@@ -643,6 +651,17 @@ fi
 log "Pull operation completed successfully"
 `
 
+var sshKeyPathRe = regexp.MustCompile(`^~?(/[A-Za-z0-9._@+-]+)+$`)
+
+// validateSSHKeyPath checks the path that goes into ssh_config. Shell quotes do
+// not help there, and ssh expands "%" tokens and ${ENV}.
+func validateSSHKeyPath(path string) error {
+	if !sshKeyPathRe.MatchString(path) {
+		return fmt.Errorf("invalid --ssh-key %q: use an absolute or ~/ path with letters, digits and ._@+- only", path)
+	}
+	return nil
+}
+
 func validateWebhookConfig(config Config) error {
 	if config.WebhookSecretFile == "" {
 		return nil
@@ -656,10 +675,26 @@ func validateWebhookConfig(config Config) error {
 	return nil
 }
 
+// literalDir keeps cd and chown from reading a relative directory as an option
+// or as "-", the previous directory.
+func literalDir(dir string) string {
+	if dir == "" || filepath.IsAbs(dir) {
+		return dir
+	}
+	return "./" + dir
+}
+
 func renderPullScript(config Config) (string, error) {
 	if err := validateWebhookConfig(config); err != nil {
 		return "", err
 	}
+	config.RepoPath = literalDir(config.RepoPath)
+	if config.HomeManager != nil {
+		hm := *config.HomeManager // do not change the caller's value
+		hm.DotfilesPath = literalDir(hm.DotfilesPath)
+		config.HomeManager = &hm
+	}
+
 	tmpl, err := template.New("pullscript").Funcs(template.FuncMap{"shellQuote": ssh.ShellQuote, "preflight": func() string { return pullPreflight }, "mutationLock": func(timeout time.Duration) string {
 		return hostlock.Script + fmt.Sprintf("\nnixfleet_lock_enter %s %d\n", hostlock.MutationPath, int64((timeout+time.Second-1)/time.Second))
 	}}).Parse(pullScriptTemplate)
