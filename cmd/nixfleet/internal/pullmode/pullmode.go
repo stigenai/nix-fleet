@@ -396,21 +396,23 @@ set -euo pipefail
 # Ensure nix is in PATH (for manual runs outside systemd)
 export PATH="/nix/var/nix/profiles/default/bin:/nix/var/nix/profiles/nixfleet/system/bin:$PATH"
 
-REPO_PATH="{{.RepoPath}}"
-HOST_NAME="{{.HostName}}"
-BRANCH="{{.Branch}}"
+REPO_PATH={{shellQuote .RepoPath}}
+HOST_NAME={{shellQuote .HostName}}
+BRANCH={{shellQuote .Branch}}
 LOG_FILE="/var/log/nixfleet/pull.log"
 LOCK_FILE="/var/run/nixfleet-pull.lock"
-{{if .WebhookURL}}WEBHOOK_URL="{{.WebhookURL}}"{{end}}
-{{if .WebhookSecret}}WEBHOOK_SECRET="{{.WebhookSecret}}"{{end}}
+{{if .WebhookURL}}WEBHOOK_URL={{shellQuote .WebhookURL}}{{end}}
+{{if .WebhookSecret}}WEBHOOK_SECRET={{shellQuote .WebhookSecret}}{{end}}
 {{if .HomeManager}}
 # Home-manager configuration
 HM_ENABLED=true
-HM_USER="{{.HomeManager.User}}"
-HM_DOTFILES_PATH="{{.HomeManager.DotfilesPath}}"
-HM_BRANCH="{{.HomeManager.Branch}}"
-HM_SSH_KEY="{{.HomeManager.SSHKeyPath}}"
-HM_CONFIG_NAME="{{.HomeManager.ConfigName}}"
+HM_USER={{shellQuote .HomeManager.User}}
+HM_DOTFILES_PATH={{shellQuote .HomeManager.DotfilesPath}}
+HM_BRANCH={{shellQuote .HomeManager.Branch}}
+HM_SSH_KEY={{shellQuote .HomeManager.SSHKeyPath}}
+HM_CONFIG_NAME={{shellQuote .HomeManager.ConfigName}}
+# git gives GIT_SSH_COMMAND to sh, so the key path has quotes for that shell too.
+HM_GIT_SSH_COMMAND={{shellQuote (printf "ssh -i %s -o IdentitiesOnly=yes -o ControlPath=none -o StrictHostKeyChecking=accept-new" (shellQuote .HomeManager.SSHKeyPath))}}
 {{else}}
 HM_ENABLED=false
 {{end}}
@@ -431,12 +433,12 @@ notify() {
     {{else}}
     local signature=$(echo -n "$payload" | openssl dgst -sha256 -hmac "$WEBHOOK_SECRET" | awk '{print $2}')
     {{end}}
-    curl -s -X POST "$WEBHOOK_URL" \
+    curl -s -X POST --url "$WEBHOOK_URL" \
         -H "Content-Type: application/json" \
         -H "X-NixFleet-Signature: sha256=$signature" \
         -d "$payload" || true
     {{else}}
-    curl -s -X POST "$WEBHOOK_URL" \
+    curl -s -X POST --url "$WEBHOOK_URL" \
         -H "Content-Type: application/json" \
         -d "$payload" || true
     {{end}}
@@ -464,7 +466,7 @@ cd "$REPO_PATH"
 OLD_COMMIT=$(git rev-parse HEAD)
 log "NixFleet current commit: $OLD_COMMIT"
 
-git fetch origin "$BRANCH" 2>&1 | tee -a "$LOG_FILE"
+git fetch -- origin "$BRANCH" 2>&1 | tee -a "$LOG_FILE"
 NEW_COMMIT=$(git rev-parse "origin/$BRANCH")
 
 APPLIED_COMMIT="$OLD_COMMIT"
@@ -486,10 +488,10 @@ if [ "$HM_ENABLED" = "true" ] && [ -d "$HM_DOTFILES_PATH/.git" ]; then
     # Fetch as root with deploy key, then compare
     # Note: -o ControlPath=none prevents SSH multiplexing which can cause key conflicts
     if [ -n "$HM_SSH_KEY" ] && [ -f "$HM_SSH_KEY" ]; then
-        GIT_SSH_COMMAND="ssh -i $HM_SSH_KEY -o IdentitiesOnly=yes -o ControlPath=none -o StrictHostKeyChecking=accept-new" \
-            git -C "$HM_DOTFILES_PATH" fetch origin "$HM_BRANCH" 2>&1 | tee -a "$LOG_FILE"
+        GIT_SSH_COMMAND="$HM_GIT_SSH_COMMAND" \
+            git -C "$HM_DOTFILES_PATH" fetch -- origin "$HM_BRANCH" 2>&1 | tee -a "$LOG_FILE"
     else
-        sudo -u "$HM_USER" git -C "$HM_DOTFILES_PATH" fetch origin "$HM_BRANCH" 2>&1 | tee -a "$LOG_FILE"
+        sudo -u "$HM_USER" git -C "$HM_DOTFILES_PATH" fetch -- origin "$HM_BRANCH" 2>&1 | tee -a "$LOG_FILE"
     fi
 
     NEW_DOTFILES=$(cd "$HM_DOTFILES_PATH" && git rev-parse "origin/$HM_BRANCH")
@@ -562,13 +564,14 @@ if [ "$HM_ENABLED" = "true" ] && [ "$DOTFILES_CHANGED" = "true" ]; then
     chown -R "$HM_USER:$HM_USER" "$HM_DOTFILES_PATH"
 
     log "Running home-manager switch for $HM_USER..."
-    if sudo -u "$HM_USER" bash -c "
-        export PATH=/nix/var/nix/profiles/default/bin:\$PATH
-        export HOME=/home/$HM_USER
+    # The values are arguments, so the inner shell does not parse them.
+    if sudo -u "$HM_USER" bash -c '
+        export PATH=/nix/var/nix/profiles/default/bin:$PATH
+        export HOME="/home/$1"
         export NIX_PATH=nixpkgs=flake:nixpkgs
-        cd '$HM_DOTFILES_PATH'
-        nix run home-manager -- switch --flake '.#$HM_CONFIG_NAME' -b backup 2>&1
-    " | tee -a "$LOG_FILE"; then
+        cd "$2"
+        nix run home-manager -- switch --flake ".#$3" -b backup 2>&1
+    ' nixfleet-pull "$HM_USER" "$HM_DOTFILES_PATH" "$HM_CONFIG_NAME" | tee -a "$LOG_FILE"; then
         log "Successfully applied dotfiles for $HM_USER"
     else
         log "WARNING: home-manager switch failed for $HM_USER"
@@ -581,8 +584,7 @@ if [ "$HM_ENABLED" = "true" ] && [ "$DOTFILES_CHANGED" = "true" ]; then
     HM_FILES="/home/$HM_USER/.local/state/nix/profiles/home-manager/home-files"
     if [ -d "$HM_FILES" ]; then
         sudo -u "$HM_USER" bash -c '
-            HM_FILES="'"$HM_FILES"'"
-            cd "$HM_FILES"
+            cd "$1"
             for f in .* *; do
                 case "$f" in .|..) continue;; esac
                 target="$HOME/$f"
@@ -603,7 +605,7 @@ if [ "$HM_ENABLED" = "true" ] && [ "$DOTFILES_CHANGED" = "true" ]; then
                     fi
                 done
             fi
-        ' 2>&1 | tee -a "$LOG_FILE"
+        ' nixfleet-pull "$HM_FILES" 2>&1 | tee -a "$LOG_FILE"
         log "Symlink check completed"
     fi
 fi

@@ -2,10 +2,12 @@ package pullmode
 
 import (
 	"context"
+	"io/fs"
 	"os"
 	"os/exec"
 	"path/filepath"
 	"slices"
+	"strings"
 	"testing"
 
 	"github.com/nixfleet/nixfleet/internal/ssh"
@@ -111,4 +113,134 @@ func TestSetupRepositoryRunsWithGit(t *testing.T) {
 		t.Error("update with an option as the branch: want an error")
 	}
 	noMarker(t, dir, config.RepoURL, config.RepoPath)
+}
+
+// record writes each argument of a fake command on its own line.
+const record = "#!/bin/sh\nprintf '<%s>\\n' \"$@\" >>\"$REC/${0##*/}\"\n"
+
+var pullFakes = map[string]string{
+	"git":     record + `case "$*" in *fetch*) if [ -n "${GIT_SSH_COMMAND:-}" ]; then eval "set -- $GIT_SSH_COMMAND"; printf '<%s>\n' "$@" >>"$REC/ssh"; fi;; *"rev-parse HEAD") echo old;; *rev-parse*) echo new;; esac`,
+	"nix":     record + `case "$1" in path-info) echo "$SYSTEM";; run) pwd >>"$REC/pwd";; esac`,
+	"curl":    record,
+	"openssl": record + "cat >/dev/null; echo x signature",
+	"sudo":    "#!/bin/sh\nshift 2\nexec \"$@\"",
+	"nix-env": "#!/bin/sh",
+	"flock":   "#!/bin/sh",
+	"chown":   "#!/bin/sh",
+}
+
+// runPullScript runs the rendered script with fake commands. With keyExists,
+// the script fetches the dotfiles with the key, without it through sudo. It
+// returns what the fakes received.
+func runPullScript(t *testing.T, config Config, keyExists bool) (dir string, got map[string]string) {
+	t.Helper()
+	dir = t.TempDir()
+	config.RepoPath = filepath.Join(dir, "repo "+hostile)
+	config.HomeManager.DotfilesPath = filepath.Join(dir, "dot "+hostile)
+	config.HomeManager.SSHKeyPath = filepath.Join(dir, "key "+hostile)
+	bin, rec, system := filepath.Join(dir, "bin"), filepath.Join(dir, "rec"), filepath.Join(dir, "system")
+	home := filepath.Join(dir, "myhome")
+	hmFiles := filepath.Join(dir, "home", config.HomeManager.User, ".local/state/nix/profiles/home-manager/home-files")
+	for _, d := range []string{bin, rec, system, home, hmFiles, filepath.Join(config.RepoPath, ".git"), filepath.Join(config.HomeManager.DotfilesPath, ".git")} {
+		if err := os.MkdirAll(d, 0700); err != nil {
+			t.Fatal(err)
+		}
+	}
+	files := map[string]string{filepath.Join(system, "activate"): "#!/bin/sh", filepath.Join(hmFiles, "hmfile"): ""}
+	for name, script := range pullFakes {
+		files[filepath.Join(bin, name)] = script
+	}
+	if keyExists {
+		files[config.HomeManager.SSHKeyPath] = ""
+	}
+	for path, data := range files {
+		if err := os.WriteFile(path, []byte(data+"\n"), 0700); err != nil {
+			t.Fatal(err)
+		}
+	}
+	script, err := renderPullScript(config)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var lines []string
+	for _, line := range strings.Split(script, "\n") {
+		if !strings.HasPrefix(strings.TrimSpace(line), "export PATH=") { // keep the fakes first
+			lines = append(lines, line)
+		}
+	}
+	script = strings.NewReplacer(
+		"/var/log/nixfleet", dir,
+		"/var/run/nixfleet-pull.lock", filepath.Join(dir, "lock"),
+		`"/home/$`, `"`+dir+"/home/$",
+	).Replace(strings.Join(lines, "\n"))
+
+	cmd := exec.Command("bash", "-c", script)
+	cmd.Dir = dir
+	cmd.Env = append(os.Environ(), "PATH="+bin+":"+os.Getenv("PATH"), "HOME="+home, "REC="+rec, "SYSTEM="+system)
+	if out, err := cmd.CombinedOutput(); err != nil {
+		t.Fatalf("pull script: %v\n%s", err, out)
+	}
+	if err := filepath.WalkDir(dir, func(path string, d fs.DirEntry, err error) error {
+		if err == nil && d.Name() == "quote-marker" {
+			t.Errorf("a value ran as a command: %s", path)
+		}
+		return err
+	}); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := os.Lstat(filepath.Join(home, "hmfile")); err != nil {
+		t.Errorf("no home-manager symlink: %v", err)
+	}
+	got = map[string]string{"dot": config.HomeManager.DotfilesPath, "key": config.HomeManager.SSHKeyPath}
+	for _, name := range []string{"git", "nix", "curl", "openssl", "pwd", "ssh"} {
+		data, err := os.ReadFile(filepath.Join(rec, name))
+		if err != nil && !os.IsNotExist(err) {
+			t.Fatal(err)
+		}
+		got["rec "+name] = string(data)
+	}
+	return dir, got
+}
+
+// args is the record of consecutive arguments.
+func args(values ...string) string { return "<" + strings.Join(values, ">\n<") + ">\n" }
+
+func TestPullScriptPassesValuesLiterally(t *testing.T) {
+	// The user name has a double quote and no slash: it is part of a path.
+	const user = "a \"b'c$(touch quote-marker)"
+	for _, tt := range []struct {
+		name, branch string
+		keyExists    bool
+	}{
+		{"with key", hostile, true},
+		{"without key", hostile, false},
+		{"option branch with key", "--upload-pack=touch quote-marker;git-upload-pack", true},
+		{"option branch without key", "--upload-pack=touch quote-marker;git-upload-pack", false},
+	} {
+		t.Run(tt.name, func(t *testing.T) {
+			_, got := runPullScript(t, Config{
+				HostName: hostile, Branch: tt.branch, WebhookURL: "-" + hostile, WebhookSecret: hostile,
+				HomeManager: &HomeManagerConfig{User: user, Branch: tt.branch, ConfigName: hostile},
+			}, tt.keyExists)
+			for _, want := range []struct{ fake, record string }{
+				{"git", "<fetch>\n" + args("--", "origin", tt.branch)},
+				{"git", args("-C", got["dot"], "fetch", "--", "origin", tt.branch)},
+				{"curl", args("--url", "-"+hostile)},
+				{"openssl", args("-hmac", hostile)},
+				{"nix", args("--flake", ".#"+hostile)},
+				{"pwd", got["dot"] + "\n"},
+			} {
+				if !strings.Contains(got["rec "+want.fake], want.record) {
+					t.Errorf("%s got %q, want %q", want.fake, got["rec "+want.fake], want.record)
+				}
+			}
+			wantSSH := ""
+			if tt.keyExists {
+				wantSSH = args("ssh", "-i", got["key"], "-o")
+			}
+			if ssh := got["rec ssh"]; !strings.HasPrefix(ssh, wantSSH) || (ssh == "") == tt.keyExists {
+				t.Errorf("GIT_SSH_COMMAND words = %q, want the prefix %q", ssh, wantSSH)
+			}
+		})
+	}
 }
