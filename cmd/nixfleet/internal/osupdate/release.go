@@ -130,14 +130,18 @@ func (u *Updater) CheckReleaseInfo(ctx context.Context, client Execer) (*Release
 // precondition for a reliable release upgrade).
 func (u *Updater) PrepareRelease(ctx context.Context, client Execer) error {
 	// Prompt=normal so do-release-upgrade offers the next interim/LTS.
-	if _, err := client.ExecSudo(ctx, "sed -i 's/^Prompt=.*/Prompt=normal/' /etc/update-manager/release-upgrades"); err != nil {
+	res, err := client.ExecSudo(ctx, "sed -i 's/^Prompt=.*/Prompt=normal/' /etc/update-manager/release-upgrades")
+	if err != nil {
 		return fmt.Errorf("setting release-upgrade prompt: %w", err)
+	}
+	if res.ExitCode != 0 {
+		return fmt.Errorf("setting release-upgrade prompt: exit %d: %s", res.ExitCode, res.Stderr)
 	}
 	if err := u.RefreshPackageCache(ctx, client); err != nil {
 		return err
 	}
 	cmd := "DEBIAN_FRONTEND=noninteractive apt-get -y -o Dpkg::Options::='--force-confdef' -o Dpkg::Options::='--force-confold' full-upgrade"
-	res, err := client.ExecSudo(ctx, cmd)
+	res, err = client.ExecSudo(ctx, cmd)
 	if err != nil {
 		return fmt.Errorf("pre-upgrade full-upgrade: %w", err)
 	}

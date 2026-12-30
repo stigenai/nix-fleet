@@ -146,7 +146,7 @@ func (i *Installer) Install(ctx context.Context, client *ssh.Client, config Conf
 }
 
 // Uninstall removes pull mode from a host
-func (i *Installer) Uninstall(ctx context.Context, client *ssh.Client) error {
+func (i *Installer) Uninstall(ctx context.Context, client Execer) error {
 	cmds := []string{
 		"systemctl stop nixfleet-pull.timer || true",
 		"systemctl disable nixfleet-pull.timer || true",
@@ -157,8 +157,12 @@ func (i *Installer) Uninstall(ctx context.Context, client *ssh.Client) error {
 	}
 
 	for _, cmd := range cmds {
-		if _, err := client.ExecSudo(ctx, cmd); err != nil {
+		res, err := client.ExecSudo(ctx, cmd)
+		if err != nil {
 			return err
+		}
+		if res.ExitCode != 0 {
+			return fmt.Errorf("%s: exit %d: %s", cmd, res.ExitCode, res.Stderr)
 		}
 	}
 
