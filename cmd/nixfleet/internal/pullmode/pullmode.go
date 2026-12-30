@@ -157,8 +157,12 @@ func (i *Installer) Uninstall(ctx context.Context, client Execer) error {
 	}
 
 	for _, cmd := range cmds {
-		if _, err := client.ExecSudo(ctx, cmd); err != nil {
+		res, err := client.ExecSudo(ctx, cmd)
+		if err != nil {
 			return err
+		}
+		if res.ExitCode != 0 {
+			return fmt.Errorf("%s: exit %d: %s", cmd, res.ExitCode, res.Stderr)
 		}
 	}
 
