@@ -60,7 +60,7 @@ func (e *directorySetupExecutor) ExecSudoStdin(ctx context.Context, command stri
 }
 
 func TestDeployDirectorySetup(t *testing.T) {
-	const setup = "sudo mkdir -p /etc/nixfleet/pki && sudo chmod 755 /etc/nixfleet/pki"
+	const setup = "sudo mkdir -p '/etc/nixfleet/pki' && sudo chmod 755 '/etc/nixfleet/pki'"
 	const certificate = "synthetic CA certificate"
 	config := DefaultDeployConfig()
 	config.PKIDir = t.TempDir()
@@ -104,6 +104,25 @@ func TestDeployDirectorySetup(t *testing.T) {
 				t.Errorf("SSH calls = %q, want %q", client.commands, wantCommands)
 			}
 		})
+	}
+}
+
+func TestDeployQuotesDestDir(t *testing.T) {
+	config := DefaultDeployConfig()
+	config.PKIDir = t.TempDir()
+	config.DestDir = "/a b'c$(touch quote-marker)"
+	if err := os.Mkdir(filepath.Join(config.PKIDir, "ca"), 0700); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(config.PKIDir, "ca", "root.crt"), []byte("synthetic"), 0600); err != nil {
+		t.Fatal(err)
+	}
+	client := &directorySetupExecutor{setupResult: &ssh.ExecResult{ExitCode: 1}}
+	NewDeployer(config).Deploy(context.Background(), client, &inventory.Host{Name: "h1", Base: "ubuntu"})
+	q := ssh.ShellQuote(config.DestDir)
+	want := []string{"sudo mkdir -p " + q + " && sudo chmod 755 " + q}
+	if !slices.Equal(client.commands, want) {
+		t.Errorf("SSH calls = %q, want %q", client.commands, want)
 	}
 }
 

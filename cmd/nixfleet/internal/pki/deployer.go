@@ -91,7 +91,8 @@ func (d *Deployer) Deploy(ctx context.Context, client deployExecer, host *invent
 	}
 
 	// Create PKI directory
-	mkdirCmd := fmt.Sprintf("sudo mkdir -p %s && sudo chmod 755 %s", d.config.DestDir, d.config.DestDir)
+	dir := ssh.ShellQuote(d.config.DestDir)
+	mkdirCmd := fmt.Sprintf("sudo mkdir -p %s && sudo chmod 755 %s", dir, dir)
 	setupResult, err := client.Exec(ctx, mkdirCmd)
 	if err != nil {
 		result.Error = fmt.Sprintf("creating directory: %v", err)

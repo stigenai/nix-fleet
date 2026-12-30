@@ -4848,7 +4848,8 @@ Examples:
 				}
 
 				// Create PKI directory
-				mkdirCmd := fmt.Sprintf("sudo mkdir -p %s && sudo chmod 755 %s", destDir, destDir)
+				dir := ssh.ShellQuote(destDir)
+				mkdirCmd := fmt.Sprintf("sudo mkdir -p %s && sudo chmod 755 %s", dir, dir)
 				mkdirResult, err := client.Exec(ctx, mkdirCmd)
 				if err == nil && mkdirResult.ExitCode != 0 {
 					err = fmt.Errorf("remote exit status %d", mkdirResult.ExitCode)
@@ -4873,7 +4874,7 @@ Examples:
 					updateCmd := ""
 					switch inventory.NormalizeBase(host.Base) {
 					case "ubuntu":
-						updateCmd = fmt.Sprintf("sudo cp %s /usr/local/share/ca-certificates/nixfleet-ca.crt && sudo update-ca-certificates", caCertDest)
+						updateCmd = fmt.Sprintf("sudo cp %s /usr/local/share/ca-certificates/nixfleet-ca.crt && sudo update-ca-certificates", ssh.ShellQuote(caCertDest))
 					case "nixos", "darwin":
 						// NixOS/darwin handle this differently via configuration
 						updateCmd = ""
