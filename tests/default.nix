@@ -498,6 +498,7 @@ in
       touch "$FIXTURE_ROOT/curl-ok"
       SH
       chmod +x bin/git bin/flock bin/curl
+      patchShebangs bin
       PATH="$PWD/bin:$PATH" VALUE=expanded bash pull
       test -f fetch-ok
       test -f curl-ok
