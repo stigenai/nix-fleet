@@ -128,13 +128,13 @@ func TestAptDriverWithMockClient(t *testing.T) {
 		if err := d.Updater().HoldPackages(ctx, client, []string{"linux-image-generic"}); err != nil {
 			t.Fatalf("HoldPackages: %v", err)
 		}
-		if !client.CommandExecuted("sudo apt-mark hold linux-image-generic") {
+		if !client.CommandExecuted("sudo apt-mark hold 'linux-image-generic'") {
 			t.Fatalf("missing apt-mark hold in %v", client.ExecLog)
 		}
 		if err := d.Updater().UnholdPackages(ctx, client, []string{"linux-image-generic"}); err != nil {
 			t.Fatalf("UnholdPackages: %v", err)
 		}
-		if !client.CommandExecuted("sudo apt-mark unhold linux-image-generic") {
+		if !client.CommandExecuted("sudo apt-mark unhold 'linux-image-generic'") {
 			t.Fatalf("missing apt-mark unhold in %v", client.ExecLog)
 		}
 

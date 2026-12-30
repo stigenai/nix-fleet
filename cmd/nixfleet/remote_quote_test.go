@@ -2,7 +2,9 @@ package main
 
 import (
 	"os"
+	"path/filepath"
 	"slices"
+	"strings"
 	"testing"
 
 	"github.com/nixfleet/nixfleet/internal/ssh"
@@ -47,5 +49,106 @@ func TestPKIDeployQuotesDestDir(t *testing.T) {
 		if !slices.Contains(got, want) {
 			t.Errorf("commands = %q, want %q", got, want)
 		}
+	}
+}
+
+func TestK0sTokenQuotesOperands(t *testing.T) {
+	t.Cleanup(func() { rootCmd() })
+	inventory, record := fakeHost(t)
+	if out, err := runCLI(t, "-i", inventory, "-H", "h1", "k0s", "token", "--role", quoteValue, "--expiry", quoteValue); err != nil {
+		t.Fatalf("%v\n%s", err, out)
+	}
+	q := ssh.ShellQuote(quoteValue)
+	want := []string{"sudo k0s token create --role=" + q + " --expiry=" + q}
+	if got := record(); !slices.Equal(got, want) {
+		t.Errorf("commands = %q, want %q", got, want)
+	}
+}
+
+func TestK0sInitQuotesExpiry(t *testing.T) {
+	t.Cleanup(func() { rootCmd() })
+	inventory, record := fakeHost(t)
+	bin := t.TempDir()
+	for name, script := range map[string]string{"age": "exit 0", "ssh-to-age": "echo age1fixturefixturefixture"} {
+		if err := os.WriteFile(filepath.Join(bin, name), []byte("#!/bin/sh\n"+script+"\n"), 0700); err != nil {
+			t.Fatal(err)
+		}
+	}
+	t.Setenv("PATH", bin)
+	if out, err := runCLI(t, "-i", inventory, "-f", t.TempDir(), "-H", "h1", "k0s", "init", "--commit=false", "--token-expiry", quoteValue); err != nil {
+		t.Fatalf("%v\n%s", err, out)
+	}
+	got := record()
+	for _, role := range []string{"worker", "controller"} {
+		want := "sudo k0s token create --role=" + role + " --expiry=" + ssh.ShellQuote(quoteValue)
+		if !slices.Contains(got, want) {
+			t.Errorf("commands = %q, want %q", got, want)
+		}
+	}
+}
+
+// certManager runs k0s certmanager --verify with a new intermediate CA and
+// returns the commands that the host got.
+func certManager(t *testing.T, args ...string) []string {
+	t.Helper()
+	path := os.Getenv("PATH")
+	inventory, record := fakeHost(t)
+	t.Setenv("PATH", path) // the fake age of pkiDir needs cat
+	dir := pkiDir(t)
+	key := filepath.Join(t.TempDir(), "key.txt")
+	if out, err := runCLI(t, "pki", "init-intermediate", "--pki-dir", dir, "--recipient", "age1x", "--identity", key); err != nil {
+		t.Fatalf("%v\n%s", err, out)
+	}
+	record()
+	args = append([]string{"-i", inventory, "-H", "h1", "k0s", "certmanager", "--pki-dir", dir, "--identity", key, "--verify"}, args...)
+	if out, err := runCLI(t, args...); err != nil {
+		t.Fatalf("%v\n%s", err, out)
+	}
+	return record()
+}
+
+func TestK0sCertManagerQuotesIssuerName(t *testing.T) {
+	got := certManager(t, "--issuer-name", quoteValue)
+	want := "sudo k0s kubectl get clusterissuer " + ssh.ShellQuote(quoteValue) + " -o jsonpath="
+	if !slices.ContainsFunc(got, func(c string) bool { return strings.HasPrefix(c, want) }) {
+		t.Errorf("commands = %q, want one that starts with %q", got, want)
+	}
+}
+
+func TestReleaseUpgradeQuotesStopUnits(t *testing.T) {
+	t.Cleanup(func() { rootCmd() })
+	inventory, record := fakeHost(t)
+	// The command fails: the fake host writes no exit sentinel.
+	out, _ := runCLI(t, "-i", inventory, "-f", t.TempDir(), "os-update", "release-upgrade", "--yes", "--poll", "1ms",
+		"--stop-units", "a'b.service c.service,d.service", "--pre-hook", "x; y")
+	q := ssh.ShellQuote
+	stop := "systemctl stop " + q("a'b.service") + " " + q("c.service") + " " + q("d.service") + " || true; x; y"
+	want := sudoSh("bash -c " + q(stop))
+	if got := record(); !slices.Contains(got, want) {
+		t.Errorf("commands = %q, want %q\n%s", got, want, out)
+	}
+}
+
+func TestReleaseUpgradeChecksNextCodename(t *testing.T) {
+	t.Cleanup(func() { rootCmd() })
+	inventory, record := fakeHost(t)
+	run := func(args ...string) (string, error) {
+		rootCmd() // reset the flags
+		return runCLI(t, append([]string{"-i", inventory, "-f", t.TempDir(), "os-update", "release-upgrade", "--check"}, args...)...)
+	}
+	for _, name := range []string{"a'b", "a/b", "a b", "a&", "a\\b", "Noble", "noble1", "noble\n", "-e"} {
+		_, err := run("--next-codename=" + name)
+		if err == nil || !strings.Contains(err.Error(), "--next-codename") {
+			t.Errorf("%q: err = %v, want a --next-codename error", name, err)
+		}
+		if got := record(); len(got) != 0 {
+			t.Errorf("%q: commands = %q, want none", name, got)
+		}
+	}
+	for _, args := range [][]string{{"--next-codename=noble"}, nil} {
+		if out, err := run(args...); err != nil {
+			t.Errorf("%q: %v\n%s", args, err, out)
+		}
+		record()
 	}
 }

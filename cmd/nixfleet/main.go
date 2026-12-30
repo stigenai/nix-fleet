@@ -1486,6 +1486,12 @@ Always serial — one host at a time — to protect shared services.`,
 		RunE: func(cmd *cobra.Command, args []string) error {
 			ctx := cmd.Context()
 
+			if nextCodename != "" {
+				if err := osupdate.ValidateCodename(nextCodename); err != nil {
+					return fmt.Errorf("--next-codename: %w", err)
+				}
+			}
+
 			_, hosts, err := loadInventoryAndHosts(ctx)
 			if err != nil {
 				return err
@@ -1514,7 +1520,12 @@ Always serial — one host at a time — to protect shared services.`,
 
 			preHookFull := preHook
 			if len(stopUnits) > 0 {
-				stop := fmt.Sprintf("systemctl stop %s || true", strings.Join(stopUnits, " "))
+				// Fields keeps "a.service b.service" in one flag as two units.
+				units := strings.Fields(strings.Join(stopUnits, " "))
+				for i := range units {
+					units[i] = ssh.ShellQuote(units[i])
+				}
+				stop := fmt.Sprintf("systemctl stop %s || true", strings.Join(units, " "))
 				if preHookFull != "" {
 					preHookFull = stop + "; " + preHookFull
 				} else {
@@ -6063,7 +6074,7 @@ spec:
 			fmt.Println("\nGenerating join tokens...")
 
 			// Generate worker token
-			workerTokenCmd := fmt.Sprintf("sudo k0s token create --role=worker --expiry=%s", tokenExpiry)
+			workerTokenCmd := fmt.Sprintf("sudo k0s token create --role=worker --expiry=%s", ssh.ShellQuote(tokenExpiry))
 			workerTokenResult, err := client.Exec(ctx, workerTokenCmd)
 			if err != nil {
 				return fmt.Errorf("generating worker token: %w", err)
@@ -6074,7 +6085,7 @@ spec:
 			workerToken := strings.TrimSpace(workerTokenResult.Stdout)
 
 			// Generate controller token
-			controllerTokenCmd := fmt.Sprintf("sudo k0s token create --role=controller --expiry=%s", tokenExpiry)
+			controllerTokenCmd := fmt.Sprintf("sudo k0s token create --role=controller --expiry=%s", ssh.ShellQuote(tokenExpiry))
 			controllerTokenResult, err := client.Exec(ctx, controllerTokenCmd)
 			if err != nil {
 				return fmt.Errorf("generating controller token: %w", err)
@@ -6528,7 +6539,7 @@ Use this to rotate tokens or generate tokens with different expiry.`,
 				return fmt.Errorf("connecting to %s: %w", host.Name, err)
 			}
 
-			tokenCmd := fmt.Sprintf("sudo k0s token create --role=%s --expiry=%s", role, expiry)
+			tokenCmd := fmt.Sprintf("sudo k0s token create --role=%s --expiry=%s", ssh.ShellQuote(role), ssh.ShellQuote(expiry))
 			tokenResult, err := client.Exec(ctx, tokenCmd)
 			if err != nil || tokenResult.ExitCode != 0 {
 				return fmt.Errorf("generating token: %w", err)
@@ -6687,8 +6698,9 @@ Examples:
 				fmt.Printf("Verifying ClusterIssuer %s...\n", issuerName)
 
 				// Wait for issuer to be ready (up to 30 seconds)
+				issuer := ssh.ShellQuote(issuerName)
 				for i := 0; i < 15; i++ {
-					checkCmd := fmt.Sprintf("sudo k0s kubectl get clusterissuer %s -o jsonpath='{.status.conditions[?(@.type==\"Ready\")].status}'", issuerName)
+					checkCmd := fmt.Sprintf("sudo k0s kubectl get clusterissuer %s -o jsonpath='{.status.conditions[?(@.type==\"Ready\")].status}'", issuer)
 					result, err := client.Exec(ctx, checkCmd)
 					if err == nil && result.ExitCode == 0 {
 						status := strings.Trim(result.Stdout, "'")
@@ -6702,7 +6714,7 @@ Examples:
 
 				// Get more details on failure. Exec returns a nil result with its
 				// error, so the detail is best effort.
-				describeCmd := fmt.Sprintf("sudo k0s kubectl describe clusterissuer %s", issuerName)
+				describeCmd := fmt.Sprintf("sudo k0s kubectl describe clusterissuer %s", issuer)
 				detail := ""
 				if result, err := client.Exec(ctx, describeCmd); err == nil && result != nil {
 					detail = result.Stdout
