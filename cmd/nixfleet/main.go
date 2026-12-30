@@ -10,6 +10,7 @@ import (
 	"path/filepath"
 	"regexp"
 	"runtime"
+	"slices"
 	"strings"
 	"syscall"
 	"time"
@@ -3137,27 +3138,19 @@ a full re-apply is recommended as file contents come from the Nix store.`,
 					continue
 				}
 
-				// Filter results if specific files requested
-				if len(filesOnly) > 0 {
-					filtered := make([]state.DriftResult, 0)
-					fileSet := make(map[string]bool)
-					for _, f := range filesOnly {
-						fileSet[f] = true
-					}
-					for _, r := range results {
-						if fileSet[r.Path] {
-							filtered = append(filtered, r)
-						}
-					}
-					results = filtered
-				}
-
 				// Fix drift
 				fixed := 0
 				skipped := 0
-				var failedFiles []string
+				failed := 0
+				var unresolved []string // drift that stays on the host
 				for _, r := range results {
 					if !r.HasDrift() {
+						continue
+					}
+
+					// --files limits the repairs, not the saved drift state
+					if len(filesOnly) > 0 && !slices.Contains(filesOnly, r.Path) {
+						unresolved = append(unresolved, r.Path)
 						continue
 					}
 
@@ -3169,12 +3162,14 @@ a full re-apply is recommended as file contents come from the Nix store.`,
 					if r.Status == state.DriftStatusContentChanged {
 						fmt.Printf("%s: %s - content changed, run 'nixfleet apply' to restore\n", host.Name, r.Path)
 						skipped++
+						unresolved = append(unresolved, r.Path)
 						continue
 					}
 
 					if r.Status == state.DriftStatusMissing {
 						fmt.Printf("%s: %s - file missing, run 'nixfleet apply' to restore\n", host.Name, r.Path)
 						skipped++
+						unresolved = append(unresolved, r.Path)
 						continue
 					}
 
@@ -3182,7 +3177,8 @@ a full re-apply is recommended as file contents come from the Nix store.`,
 					if r.Status == state.DriftStatusPermissionsChanged {
 						if err := stateMgr.FixDrift(ctx, client, r, nil); err != nil {
 							fmt.Printf("%s: failed to fix %s - %v\n", host.Name, r.Path, err)
-							failedFiles = append(failedFiles, r.Path)
+							failed++
+							unresolved = append(unresolved, r.Path)
 							continue
 						}
 						fmt.Printf("%s: fixed permissions on %s\n", host.Name, r.Path)
@@ -3194,9 +3190,9 @@ a full re-apply is recommended as file contents come from the Nix store.`,
 					continue
 				}
 
-				if len(failedFiles) > 0 {
+				if failed > 0 {
 					failedHosts++
-					fmt.Printf("%s: %d fixed, %d require re-apply, %d failed\n", host.Name, fixed, skipped, len(failedFiles))
+					fmt.Printf("%s: %d fixed, %d require re-apply, %d failed\n", host.Name, fixed, skipped, failed)
 				} else if fixed > 0 || skipped > 0 {
 					fmt.Printf("%s: %d fixed, %d require re-apply\n", host.Name, fixed, skipped)
 				} else {
@@ -3204,13 +3200,8 @@ a full re-apply is recommended as file contents come from the Nix store.`,
 				}
 
 				// Update state
-				hostState.DriftDetected = skipped > 0 || len(failedFiles) > 0
-				hostState.DriftFiles = failedFiles
-				for _, r := range results {
-					if r.Status == state.DriftStatusContentChanged || r.Status == state.DriftStatusMissing {
-						hostState.DriftFiles = append(hostState.DriftFiles, r.Path)
-					}
-				}
+				hostState.DriftDetected = len(unresolved) > 0
+				hostState.DriftFiles = unresolved
 				hostState.LastDriftCheck = time.Now()
 				if err := stateMgr.WriteState(ctx, client, hostState); err != nil {
 					fmt.Printf("  warning: failed to save state - %v\n", err)

@@ -404,6 +404,39 @@ func TestHostFailures(t *testing.T) {
 		}
 	})
 
+	t.Run("DriftFix/filtered keeps other drift", func(t *testing.T) {
+		for _, tt := range []struct {
+			file     string
+			fail     []string
+			repaired int // chmod commands for /etc/x
+			drifted  []string
+		}{
+			{"/etc/x", nil, 1, []string{"/etc/y"}},
+			{"/etc/none", nil, 0, []string{"/etc/x", "/etc/y"}},
+			{"/etc/x", []string{"chmod 644 "}, 1, []string{"/etc/x", "/etc/y"}},
+		} {
+			args := append(slices.Clone(fix), "--files", tt.file)
+			out, commands, err := run(t, tt.fail, "ubuntu", []string{"h1"}, permissionDrift(t, "/etc/x", "/etc/y"), args)
+			if (err != nil) != (tt.fail != nil) {
+				t.Fatalf("%s %q: %v\n%s", tt.file, tt.fail, err, out)
+			}
+			if count(commands, `chmod 644 '\''/etc/x'\''`) != tt.repaired || count(commands, `chmod 644 '\''/etc/y'\''`) != 0 {
+				t.Fatalf("%s: sent %q", tt.file, commands)
+			}
+			hs := writtenState(t, commands)
+			slices.Sort(hs.DriftFiles)
+			if !hs.DriftDetected || !slices.Equal(hs.DriftFiles, tt.drifted) {
+				t.Fatalf("%s %q: state: %v %q", tt.file, tt.fail, hs.DriftDetected, hs.DriftFiles)
+			}
+		}
+		args := append(slices.Clone(fix), "--files", "/etc/x", "--dry-run")
+		out, commands, err := run(t, nil, "ubuntu", []string{"h1"}, permissionDrift(t, "/etc/x", "/etc/y"), args)
+		if err != nil || strings.Contains(out, "would fix /etc/y") || !strings.Contains(out, "would fix /etc/x") ||
+			count(commands, "chmod 644") != 0 || count(commands, "NIXFLEET_STATE") != 0 {
+			t.Fatalf("dry run: %v %q\n%s", err, commands, out)
+		}
+	})
+
 	t.Run("DriftFix/success", func(t *testing.T) {
 		out, commands, err := run(t, nil, "ubuntu", []string{"h1"}, permissionDrift(t, "/etc/x"), fix)
 		if err != nil {
