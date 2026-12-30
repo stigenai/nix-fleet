@@ -139,7 +139,7 @@ const record = "#!/bin/sh\nprintf '<%s>\\n' \"$@\" >>\"$REC/${0##*/}\"\n"
 
 var pullFakes = map[string]string{
 	"git":     record + `case "$*" in *fetch*) if [ -n "${GIT_SSH_COMMAND:-}" ]; then eval "set -- $GIT_SSH_COMMAND"; printf '<%s>\n' "$@" >>"$REC/ssh"; fi;; *"rev-parse HEAD") echo old;; *rev-parse*) echo new;; esac`,
-	"nix":     record + `case "$1" in path-info) echo "$SYSTEM";; run) pwd >>"$REC/pwd";; esac`,
+	"nix":     record + `case "$1" in path-info) echo "$SYSTEM";; run) printf '%s\n' "$PWD" "$HOME" >>"$REC/pwd";; esac`,
 	"curl":    record,
 	"openssl": record + "cat >/dev/null; echo x signature",
 	"sudo":    "#!/bin/sh\nshift 2\nexec \"$@\"",
@@ -230,28 +230,35 @@ func TestPullScriptPassesValuesLiterally(t *testing.T) {
 	for _, tt := range []struct {
 		name, branch string
 		keyExists    bool
+		secret       string // empty selects the unsigned curl call
 	}{
-		{"with key", hostile, true},
-		{"without key", hostile, false},
-		{"option branch with key", "--upload-pack=touch quote-marker;git-upload-pack", true},
-		{"option branch without key", "--upload-pack=touch quote-marker;git-upload-pack", false},
+		{"with key", hostile, true, hostile},
+		{"without key", hostile, false, ""},
+		{"option branch with key", "--upload-pack=touch quote-marker;git-upload-pack", true, ""},
+		{"option branch without key", "--upload-pack=touch quote-marker;git-upload-pack", false, hostile},
 	} {
 		t.Run(tt.name, func(t *testing.T) {
-			_, got := runPullScript(t, Config{
-				HostName: hostile, Branch: tt.branch, WebhookURL: "-" + hostile, WebhookSecret: hostile,
+			dir, got := runPullScript(t, Config{
+				HostName: hostile, Branch: tt.branch, WebhookURL: "-" + hostile, WebhookSecret: tt.secret,
 				HomeManager: &HomeManagerConfig{User: user, Branch: tt.branch, ConfigName: hostile},
 			}, tt.keyExists)
 			for _, want := range []struct{ fake, record string }{
-				{"git", "<fetch>\n" + args("--", "origin", tt.branch)},
 				{"git", args("-C", got["dot"], "fetch", "--", "origin", tt.branch)},
 				{"curl", args("--url", "-"+hostile)},
-				{"openssl", args("-hmac", hostile)},
 				{"nix", args("--flake", ".#"+hostile)},
-				{"pwd", got["dot"] + "\n"},
+				{"pwd", got["dot"] + "\n" + dir + "/home/" + user + "\n"},
 			} {
 				if !strings.Contains(got["rec "+want.fake], want.record) {
 					t.Errorf("%s got %q, want %q", want.fake, got["rec "+want.fake], want.record)
 				}
+			}
+			// The repository fetch and the dotfiles fetch.
+			fetch := "<fetch>\n" + args("--", "origin", tt.branch)
+			if n := strings.Count(got["rec git"], fetch); n != 2 {
+				t.Errorf("git got %d fetch calls with %q, want 2: %q", n, fetch, got["rec git"])
+			}
+			if tt.secret != "" && !strings.Contains(got["rec openssl"], args("-hmac", tt.secret)) {
+				t.Errorf("openssl got %q", got["rec openssl"])
 			}
 			wantSSH := ""
 			if tt.keyExists {
