@@ -99,6 +99,18 @@ func TestK0sCertManagerSendsSecretOverStdin(t *testing.T) {
 	}
 }
 
+func TestPullModeInstallRefusesBadSSHKey(t *testing.T) {
+	t.Cleanup(func() { rootCmd() })
+	inventory, record := fakeHost(t)
+	out, _ := runCLI(t, "-i", inventory, "-H", "h1", "pull-mode", "install", "--repo", "git@example.invalid:acme/fleet.git", "--ssh-key", "/a b")
+	if !strings.Contains(out, "--ssh-key") {
+		t.Errorf("want a --ssh-key error, got:\n%s", out)
+	}
+	if got := record(); len(got) != 0 {
+		t.Errorf("commands = %q, want none", got)
+	}
+}
+
 // certManager runs k0s certmanager --verify with a new intermediate CA and
 // returns the commands that the host got.
 func certManager(t *testing.T, args ...string) []string {

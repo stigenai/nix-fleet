@@ -9,6 +9,7 @@ import (
 	_ "embed"
 	"fmt"
 	"path/filepath"
+	"regexp"
 	"strings"
 	"text/template"
 	"time"
@@ -108,6 +109,9 @@ func NewInstaller() *Installer {
 
 // Install sets up pull mode on a host
 func (i *Installer) Install(ctx context.Context, client *ssh.Client, config Config) error {
+	if err := validateSSHKeyPath(config.SSHKeyPath); err != nil {
+		return err
+	}
 	if err := validateWebhookConfig(config); err != nil {
 		return err
 	}
@@ -631,6 +635,17 @@ fi
 
 log "Pull operation completed successfully"
 `
+
+var sshKeyPathRe = regexp.MustCompile(`^~?(/[A-Za-z0-9._@+-]+)+$`)
+
+// validateSSHKeyPath checks the path that goes into ssh_config. Shell quotes do
+// not help there, and ssh expands "%" tokens and ${ENV}.
+func validateSSHKeyPath(path string) error {
+	if !sshKeyPathRe.MatchString(path) {
+		return fmt.Errorf("invalid --ssh-key %q: use an absolute or ~/ path with letters, digits and ._@+- only", path)
+	}
+	return nil
+}
 
 func validateWebhookConfig(config Config) error {
 	if config.WebhookSecretFile == "" {

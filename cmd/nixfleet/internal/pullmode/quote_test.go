@@ -2,6 +2,7 @@ package pullmode
 
 import (
 	"context"
+	"fmt"
 	"io/fs"
 	"os"
 	"os/exec"
@@ -56,6 +57,24 @@ func TestSetupRepositoryQuotesOperands(t *testing.T) {
 				t.Errorf("commands = %q, want %q", client.commands, want)
 			}
 		})
+	}
+}
+
+func TestInstallRefusesBadSSHKeyPath(t *testing.T) {
+	for _, path := range []string{
+		"/k\nProxyCommand x", "/a b", "/a\tb", `/a"b`, "/a'b", "/a#b", "/%h", "/${X}", "/$(x)", `/a\b`, "/a\x00",
+		"", "/", "key", "./key", "~", "~user/key", "/a//b", "/a/",
+	} {
+		// A remote call on a nil client panics, so an error means no call.
+		err := NewInstaller().Install(context.Background(), nil, Config{SSHKeyPath: path})
+		if err == nil || !strings.Contains(err.Error(), "--ssh-key") || !strings.Contains(err.Error(), fmt.Sprintf("%q", path)) {
+			t.Errorf("Install(%q) = %v, want a --ssh-key error", path, err)
+		}
+	}
+	for _, path := range []string{DefaultConfig().SSHKeyPath, "~/.ssh/id_ed25519", "/a/b-c_d.e+f@g"} {
+		if err := validateSSHKeyPath(path); err != nil {
+			t.Errorf("%q: %v", path, err)
+		}
 	}
 }
 
