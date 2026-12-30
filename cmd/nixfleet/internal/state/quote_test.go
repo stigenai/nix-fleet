@@ -53,4 +53,16 @@ func TestCheckDriftQuotesPath(t *testing.T) {
 	if !slices.Equal(client.commands, want) {
 		t.Errorf("commands = %q, want %q", client.commands, want)
 	}
+
+	client = &quoteExec{}
+	if _, err := NewManager().CheckDrift(context.Background(), client, map[string]FileState{path: {Path: path, FollowSymlink: true}}); err != nil {
+		t.Fatal(err)
+	}
+	want = []string{
+		"if command -v sha256sum >/dev/null; then sha256sum -- " + q + "; else shasum -a 256 -- " + q + "; fi",
+		"stat -L -c '%a %U %G' -- " + q + " 2>/dev/null || stat -L -f '%Lp %Su %Sg' -- " + q + " 2>/dev/null",
+	}
+	if !slices.Equal(client.commands, want) {
+		t.Errorf("commands = %q, want %q", client.commands, want)
+	}
 }

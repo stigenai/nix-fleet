@@ -203,6 +203,22 @@ func TestDeployFileContentDashDestination(t *testing.T) {
 	}
 }
 
+func TestDeployFileContentDashDestinationCleanup(t *testing.T) {
+	client := &fileExecutor{}
+	if err := DeployFileContent(context.Background(), client, []byte("synthetic"), "-host.crt", "invalid-mode"); err != nil {
+		t.Fatal(err)
+	}
+	cmd := exec.Command("sh", "-c", client.command)
+	cmd.Dir = t.TempDir()
+	cmd.Stdin = strings.NewReader(string(client.input))
+	if err := cmd.Run(); err == nil {
+		t.Fatal("an invalid mode did not fail")
+	}
+	if entries, _ := os.ReadDir(cmd.Dir); len(entries) != 0 {
+		t.Fatalf("temporary file leaked: %v", entries)
+	}
+}
+
 func TestDeployFileContentErrors(t *testing.T) {
 	for _, tc := range []struct {
 		name   string
