@@ -90,7 +90,7 @@ func fakeHost(t *testing.T, fail ...string) (string, func() []string) {
 	var commands []string
 	serve := func(conn net.Conn) {
 		defer conn.Close()
-		_, channels, requests, err := ssh.NewServerConn(conn, config)
+		server, channels, requests, err := ssh.NewServerConn(conn, config)
 		if err != nil {
 			return
 		}
@@ -114,7 +114,11 @@ func fakeHost(t *testing.T, fail ...string) (string, func() []string) {
 					_ = req.Reply(true, nil)
 					_, _ = io.Copy(io.Discard, channel) // the client must finish its stdin
 					reply := fakeReply(command)
-					for _, r := range fakeReplies {
+					replies := fakeReplies
+					if server.User() == "sick" {
+						replies = slices.Concat(sickReplies, fakeReplies)
+					}
+					for _, r := range replies {
 						if strings.Contains(command, r[0]) {
 							reply = r[1]
 							break
@@ -123,9 +127,13 @@ func fakeHost(t *testing.T, fail ...string) (string, func() []string) {
 					if reply == dropReply {
 						return
 					}
+					failed := reply == failReply
+					if failed {
+						reply = ""
+					}
 					_, _ = io.WriteString(channel, reply)
 					var status uint32
-					if slices.ContainsFunc(fail, func(part string) bool { return strings.Contains(command, part) }) {
+					if failed || slices.ContainsFunc(fail, func(part string) bool { return strings.Contains(command, part) }) {
 						status = 1
 					}
 					_, _ = channel.SendRequest("exit-status", false, binary.BigEndian.AppendUint32(nil, status))
@@ -178,8 +186,12 @@ func fakeHost(t *testing.T, fail ...string) (string, func() []string) {
 // dropReply closes the channel with no exit status: a transport failure.
 const dropReply = "\x00drop"
 
+// failReply prints nothing and exits 1.
+const failReply = "\x00fail"
+
 // fakeReplies holds {command part, reply} pairs that replace fakeReply.
-var fakeReplies [][2]string
+// sickReplies holds pairs for the SSH user "sick" only. They come first.
+var fakeReplies, sickReplies [][2]string
 
 // fakeReply answers as an Ubuntu 24.04 host that has one missing managed file.
 func fakeReply(command string) string {
