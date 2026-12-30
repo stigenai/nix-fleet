@@ -364,6 +364,7 @@ func TestHostFailures(t *testing.T) {
 			{fix, clean, "h1: no drift to fix", nil},
 			{fix, changed, "h1: 0 fixed, 1 require re-apply", []string{"/etc/x"}},
 			{fix, permissionDrift(t, "/etc/x"), "h1: 1 fixed, 0 require re-apply", nil},
+			{fix, append([][2]string{{"sha256sum ", "\n"}}, clean...), "h1: 0 fixed, 1 require re-apply", []string{"/etc/x"}},
 		} {
 			out, commands, err := run(t, nil, "ubuntu", []string{"h1"}, tt.replies, tt.args)
 			if err != nil || !strings.Contains(out, tt.want) {
