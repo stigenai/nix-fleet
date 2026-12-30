@@ -2199,8 +2199,11 @@ func runCmd() *cobra.Command {
 				fmt.Println()
 			}
 
-			fmt.Printf("Success: %d, Failed: %d\n", ssh.CountSuccess(results), ssh.CountErrors(results))
-
+			failed := ssh.CountErrors(results)
+			fmt.Printf("Success: %d, Failed: %d\n", ssh.CountSuccess(results), failed)
+			if failed > 0 {
+				return fmt.Errorf("command failed on %d host(s)", failed)
+			}
 			return nil
 		},
 	}
