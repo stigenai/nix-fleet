@@ -4569,7 +4569,7 @@ Shows:
 				// List all named certs for this host
 				certNames, err := store.ListHostNamedCerts(hostname)
 				if err != nil {
-					fmt.Printf("%-25s %-12s %-10s %-12s %s\n", hostname, "ERROR", "-", "error", err.Error())
+					fmt.Printf("%-25q %-12s %-10s %-12s %s\n", hostname, "ERROR", "-", "error", err.Error())
 					continue
 				}
 
@@ -4577,7 +4577,7 @@ Shows:
 					info, err := store.GetNamedCertInfo(hostname, certName)
 					if err != nil {
 						label := fmt.Sprintf("%s/%s", hostname, certName)
-						fmt.Printf("%-25s %-12s %-10s %-12s %s\n", label, "ERROR", "-", "error", err.Error())
+						fmt.Printf("%-25q %-12s %-10s %-12s %s\n", label, "ERROR", "-", "error", err.Error())
 						continue
 					}
 
