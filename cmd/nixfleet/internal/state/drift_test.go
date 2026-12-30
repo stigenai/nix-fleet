@@ -13,7 +13,7 @@ import (
 // pipeline's exit status came from cut (always 0) instead of sha256sum.
 func TestCheckDriftMissingFile(t *testing.T) {
 	client := ssh.NewMockClient()
-	client.RegisterCommandOutput("sha256sum '/etc/gone.conf'", "", 1)
+	client.RegisterCommandOutput("sha256sum -- '/etc/gone.conf'", "", 1)
 
 	results, err := NewManager().CheckDrift(context.Background(), client, map[string]FileState{
 		"/etc/gone.conf": {Path: "/etc/gone.conf", Hash: "abc", Mode: "0644", Owner: "root", Group: "root"},
@@ -41,7 +41,7 @@ func TestCheckDriftMissingFile(t *testing.T) {
 // some coreutils builds) is missing, not an empty-hash content change.
 func TestCheckDriftEmptyHashOutput(t *testing.T) {
 	client := ssh.NewMockClient()
-	client.RegisterCommandOutput("sha256sum '/etc/empty.conf'", "\n", 0)
+	client.RegisterCommandOutput("sha256sum -- '/etc/empty.conf'", "\n", 0)
 
 	results, err := NewManager().CheckDrift(context.Background(), client, map[string]FileState{
 		"/etc/empty.conf": {Path: "/etc/empty.conf", Hash: "abc"},
@@ -58,8 +58,8 @@ func TestCheckDriftEmptyHashOutput(t *testing.T) {
 // matches is not drift.
 func TestCheckDriftParsesHashAndPermissions(t *testing.T) {
 	client := ssh.NewMockClient()
-	client.RegisterCommandOutput("sha256sum '/etc/ok.conf'", "deadbeef  /etc/ok.conf\n", 0)
-	client.RegisterCommandOutput("stat -c '%a %U %G' '/etc/ok.conf'", "644 root root\n", 0)
+	client.RegisterCommandOutput("sha256sum -- '/etc/ok.conf'", "deadbeef  /etc/ok.conf\n", 0)
+	client.RegisterCommandOutput("stat -c '%a %U %G' -- '/etc/ok.conf'", "644 root root\n", 0)
 
 	results, err := NewManager().CheckDrift(context.Background(), client, map[string]FileState{
 		"/etc/ok.conf": {Path: "/etc/ok.conf", Hash: "deadbeef", Mode: "644", Owner: "root", Group: "root"},

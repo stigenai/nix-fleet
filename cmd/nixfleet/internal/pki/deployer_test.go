@@ -60,7 +60,7 @@ func (e *directorySetupExecutor) ExecSudoStdin(ctx context.Context, command stri
 }
 
 func TestDeployDirectorySetup(t *testing.T) {
-	const setup = "sudo mkdir -p '/etc/nixfleet/pki' && sudo chmod 755 '/etc/nixfleet/pki'"
+	const setup = "sudo mkdir -p -- '/etc/nixfleet/pki' && sudo chmod -- 755 '/etc/nixfleet/pki'"
 	const certificate = "synthetic CA certificate"
 	config := DefaultDeployConfig()
 	config.PKIDir = t.TempDir()
@@ -120,7 +120,7 @@ func TestDeployQuotesDestDir(t *testing.T) {
 	client := &directorySetupExecutor{setupResult: &ssh.ExecResult{ExitCode: 1}}
 	NewDeployer(config).Deploy(context.Background(), client, &inventory.Host{Name: "h1", Base: "ubuntu"})
 	q := ssh.ShellQuote(config.DestDir)
-	want := []string{"sudo mkdir -p " + q + " && sudo chmod 755 " + q}
+	want := []string{"sudo mkdir -p -- " + q + " && sudo chmod -- 755 " + q}
 	if !slices.Equal(client.commands, want) {
 		t.Errorf("SSH calls = %q, want %q", client.commands, want)
 	}
@@ -185,6 +185,24 @@ func TestDeployFileContentPrivateStdin(t *testing.T) {
 	}
 }
 
+// A destination that starts with "-" must stay an operand of each command.
+func TestDeployFileContentDashDestination(t *testing.T) {
+	client := &fileExecutor{}
+	if err := DeployFileContent(context.Background(), client, []byte("synthetic"), "-host.crt", "0644"); err != nil {
+		t.Fatal(err)
+	}
+	cmd := exec.Command("sh", "-c", client.command)
+	cmd.Dir = t.TempDir()
+	cmd.Stdin = strings.NewReader(string(client.input))
+	if out, err := cmd.CombinedOutput(); err != nil {
+		t.Fatalf("write failed: %v: %s", err, out)
+	}
+	got, err := os.ReadFile(filepath.Join(cmd.Dir, "-host.crt"))
+	if err != nil || string(got) != "synthetic" {
+		t.Fatalf("content = %q, %v", got, err)
+	}
+}
+
 func TestDeployFileContentErrors(t *testing.T) {
 	for _, tc := range []struct {
 		name   string
@@ -228,7 +246,7 @@ func TestDeployFileContentCertificateAndFailedWrite(t *testing.T) {
 func TestUpdateSystemTrust(t *testing.T) {
 	d := NewDeployer(DefaultDeployConfig())
 	caPath := "/etc/nixfleet/pki/ca 'test'.crt"
-	wantCmd := "sudo cp " + ssh.ShellQuote(caPath) + " /usr/local/share/ca-certificates/nixfleet-ca.crt && sudo update-ca-certificates"
+	wantCmd := "sudo cp -- " + ssh.ShellQuote(caPath) + " /usr/local/share/ca-certificates/nixfleet-ca.crt && sudo update-ca-certificates"
 
 	t.Run("supported bases", func(t *testing.T) {
 		for _, tc := range []struct {

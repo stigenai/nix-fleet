@@ -26,8 +26,8 @@ func TestFixDriftQuotesOperands(t *testing.T) {
 		name, path, mode, owner, group string
 		want                           []string
 	}{
-		{"normal", "/etc/x", "644", "root", "root", []string{"chmod '644' '/etc/x'", "chown 'root:root' '/etc/x'"}},
-		{"hostile", "/" + v, v, v, v, []string{"chmod " + q(v) + " " + q("/"+v), "chown " + q(v+":"+v) + " " + q("/"+v)}},
+		{"normal", "/etc/x", "644", "root", "root", []string{"chmod -- '644' '/etc/x'", "chown -- 'root:root' '/etc/x'"}},
+		{"hostile", "/" + v, v, v, v, []string{"chmod -- " + q(v) + " " + q("/"+v), "chown -- " + q(v+":"+v) + " " + q("/"+v)}},
 	} {
 		t.Run(tt.name, func(t *testing.T) {
 			client := &quoteExec{}
@@ -49,7 +49,7 @@ func TestCheckDriftQuotesPath(t *testing.T) {
 		t.Fatal(err)
 	}
 	q := ssh.ShellQuote(path)
-	want := []string{"sha256sum " + q + " 2>/dev/null", "stat -c '%a %U %G' " + q + " 2>/dev/null"}
+	want := []string{"sha256sum -- " + q + " 2>/dev/null", "stat -c '%a %U %G' -- " + q + " 2>/dev/null"}
 	if !slices.Equal(client.commands, want) {
 		t.Errorf("commands = %q, want %q", client.commands, want)
 	}

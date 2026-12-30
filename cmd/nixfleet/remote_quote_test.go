@@ -24,7 +24,7 @@ func TestJuiceFSPrepareHostQuotesCacheDir(t *testing.T) {
 		t.Fatalf("%v\n%s", err, out)
 	}
 	q := ssh.ShellQuote(dir)
-	want := []string{sudoSh("mkdir -p " + q + " && chmod 0755 " + q)}
+	want := []string{sudoSh("mkdir -p -- " + q + " && chmod -- 0755 " + q)}
 	if got := record(); !slices.Equal(got, want) {
 		t.Errorf("commands = %q, want %q", got, want)
 	}
@@ -43,8 +43,8 @@ func TestPKIDeployQuotesDestDir(t *testing.T) {
 	got := record()
 	q := ssh.ShellQuote(dest)
 	for _, want := range []string{
-		"sudo mkdir -p " + q + " && sudo chmod 755 " + q,
-		"sudo cp " + ssh.ShellQuote(dest+"/ca.crt") + " /usr/local/share/ca-certificates/nixfleet-ca.crt && sudo update-ca-certificates",
+		"sudo mkdir -p -- " + q + " && sudo chmod -- 755 " + q,
+		"sudo cp -- " + ssh.ShellQuote(dest+"/ca.crt") + " /usr/local/share/ca-certificates/nixfleet-ca.crt && sudo update-ca-certificates",
 	} {
 		if !slices.Contains(got, want) {
 			t.Errorf("commands = %q, want %q", got, want)
@@ -115,6 +115,16 @@ func TestPullModeInstallRefusesBadSSHKey(t *testing.T) {
 // returns the commands that the host got.
 func certManager(t *testing.T, args ...string) []string {
 	t.Helper()
+	got, out, err := runCertManager(t, args...)
+	if err != nil {
+		t.Fatalf("%v\n%s", err, out)
+	}
+	return got
+}
+
+// runCertManager is certManager for a run that can fail.
+func runCertManager(t *testing.T, args ...string) ([]string, string, error) {
+	t.Helper()
 	path := os.Getenv("PATH")
 	inventory, record := fakeHost(t)
 	t.Setenv("PATH", path) // the fake age of pkiDir needs cat
@@ -125,17 +135,35 @@ func certManager(t *testing.T, args ...string) []string {
 	}
 	record()
 	args = append([]string{"-i", inventory, "-H", "h1", "k0s", "certmanager", "--pki-dir", dir, "--identity", key, "--verify"}, args...)
-	if out, err := runCLI(t, args...); err != nil {
-		t.Fatalf("%v\n%s", err, out)
-	}
-	return record()
+	out, err := runCLI(t, args...)
+	return record(), out, err
 }
 
 func TestK0sCertManagerQuotesIssuerName(t *testing.T) {
 	got := certManager(t, "--issuer-name", quoteValue)
-	want := "sudo k0s kubectl get clusterissuer " + ssh.ShellQuote(quoteValue) + " -o jsonpath="
-	if !slices.ContainsFunc(got, func(c string) bool { return strings.HasPrefix(c, want) }) {
-		t.Errorf("commands = %q, want one that starts with %q", got, want)
+	want := getIssuer + ssh.ShellQuote(quoteValue)
+	if !slices.Contains(got, want) {
+		t.Errorf("commands = %q, want %q", got, want)
+	}
+}
+
+const getIssuer = `sudo k0s kubectl get clusterissuer -o jsonpath='{.status.conditions[?(@.type=="Ready")].status}' -- `
+
+// A name that starts with "-" must come after "--", or kubectl reads it as an
+// option. The describe command runs only after the 30 s wait, so this is slow.
+func TestK0sCertManagerIssuerNameIsNotAnOption(t *testing.T) {
+	const name = "--server=http://issuer.invalid"
+	got, out, err := runCertManager(t, "--issuer-name="+name)
+	if err == nil || !strings.Contains(err.Error(), "not ready") {
+		t.Fatalf("err = %v, want not ready\n%s", err, out)
+	}
+	for _, want := range []string{
+		getIssuer + ssh.ShellQuote(name),
+		"sudo k0s kubectl describe clusterissuer -- " + ssh.ShellQuote(name),
+	} {
+		if !slices.Contains(got, want) {
+			t.Errorf("commands = %q, want %q", got, want)
+		}
 	}
 }
 
@@ -146,7 +174,7 @@ func TestReleaseUpgradeQuotesStopUnits(t *testing.T) {
 	out, _ := runCLI(t, "-i", inventory, "-f", t.TempDir(), "os-update", "release-upgrade", "--yes", "--poll", "1ms",
 		"--stop-units", "a'b.service c.service,d.service", "--pre-hook", "x; y")
 	q := ssh.ShellQuote
-	stop := "systemctl stop " + q("a'b.service") + " " + q("c.service") + " " + q("d.service") + " || true; x; y"
+	stop := "systemctl stop -- " + q("a'b.service") + " " + q("c.service") + " " + q("d.service") + " || true; x; y"
 	want := sudoSh("bash -c " + q(stop))
 	if got := record(); !slices.Contains(got, want) {
 		t.Errorf("commands = %q, want %q\n%s", got, want, out)

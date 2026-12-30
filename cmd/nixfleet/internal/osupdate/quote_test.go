@@ -30,7 +30,7 @@ func TestHoldQuotesPackages(t *testing.T) {
 		t.Fatal(err)
 	}
 	operands := ssh.ShellQuote("a b'c") + " " + ssh.ShellQuote("d")
-	want := []string{"apt-mark hold " + operands, "apt-mark unhold " + operands}
+	want := []string{"apt-mark hold -- " + operands, "apt-mark unhold -- " + operands}
 	if !slices.Equal(client.commands, want) {
 		t.Errorf("commands = %q, want %q", client.commands, want)
 	}

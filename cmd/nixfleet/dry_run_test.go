@@ -176,7 +176,7 @@ func fakeReply(command string) string {
 		return "24.04|noble\n"
 	case strings.HasPrefix(command, "df "):
 		return "100000\n"
-	case strings.Contains(command, "get clusterissuer"):
+	case strings.Contains(command, "get clusterissuer") && !strings.Contains(command, "issuer.invalid"):
 		return "True" // a newline makes k0s certmanager wait 30 s and fail
 	case strings.Contains(command, "ip -4 addr show"):
 		return "10.0.0.1\n"
