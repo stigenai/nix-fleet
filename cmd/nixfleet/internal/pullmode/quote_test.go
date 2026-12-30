@@ -148,6 +148,22 @@ var pullFakes = map[string]string{
 	"chown":   "#!/bin/sh",
 }
 
+// testScript moves the fixed paths of the script into dir and keeps the fakes
+// first on PATH.
+func testScript(script, dir string) string {
+	var lines []string
+	for _, line := range strings.Split(script, "\n") {
+		if !strings.HasPrefix(strings.TrimSpace(line), "export PATH=") {
+			lines = append(lines, line)
+		}
+	}
+	return strings.NewReplacer(
+		"/var/log/nixfleet", dir,
+		"/var/run/nixfleet-pull.lock", filepath.Join(dir, "lock"),
+		`"/home/$`, `"`+dir+"/home/$",
+	).Replace(strings.Join(lines, "\n"))
+}
+
 // runPullScript runs the rendered script with fake commands. With keyExists,
 // the script fetches the dotfiles with the key, without it through sudo. It
 // returns what the fakes received.
@@ -181,17 +197,7 @@ func runPullScript(t *testing.T, config Config, keyExists bool) (dir string, got
 	if err != nil {
 		t.Fatal(err)
 	}
-	var lines []string
-	for _, line := range strings.Split(script, "\n") {
-		if !strings.HasPrefix(strings.TrimSpace(line), "export PATH=") { // keep the fakes first
-			lines = append(lines, line)
-		}
-	}
-	script = strings.NewReplacer(
-		"/var/log/nixfleet", dir,
-		"/var/run/nixfleet-pull.lock", filepath.Join(dir, "lock"),
-		`"/home/$`, `"`+dir+"/home/$",
-	).Replace(strings.Join(lines, "\n"))
+	script = testScript(script, dir)
 
 	cmd := exec.Command("bash", "-c", script)
 	cmd.Dir = dir
