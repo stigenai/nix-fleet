@@ -14,6 +14,7 @@ import (
 	"strings"
 	"syscall"
 	"time"
+	"unicode"
 
 	"github.com/nixfleet/nixfleet/internal/agenttui"
 	"github.com/nixfleet/nixfleet/internal/apply"
@@ -2241,8 +2242,11 @@ func runCmd() *cobra.Command {
 				fmt.Println()
 			}
 
-			fmt.Printf("Success: %d, Failed: %d\n", ssh.CountSuccess(results), ssh.CountErrors(results))
-
+			failed := ssh.CountErrors(results)
+			fmt.Printf("Success: %d, Failed: %d\n", ssh.CountSuccess(results), failed)
+			if failed > 0 {
+				return fmt.Errorf("command failed on %d host(s)", failed)
+			}
 			return nil
 		},
 	}
@@ -4662,6 +4666,14 @@ Shows:
 						statusIcon = "✗ expired"
 					}
 
+					for i, san := range info.SANs {
+						for _, r := range san {
+							if !unicode.IsPrint(r) {
+								info.SANs[i] = fmt.Sprintf("%q", san)
+								break
+							}
+						}
+					}
 					sansStr := strings.Join(info.SANs, ", ")
 					if len(sansStr) > 25 {
 						sansStr = sansStr[:22] + "..."

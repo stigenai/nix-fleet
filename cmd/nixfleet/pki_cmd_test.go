@@ -302,6 +302,52 @@ func TestPKIInstallTimerPathPolicy(t *testing.T) {
 	}
 }
 
+func TestPKIStatusSANs(t *testing.T) {
+	for _, tc := range []struct {
+		name string
+		sans []string
+		want string
+	}{
+		{"newline", []string{"x\nh2 forged"}, `h1, "x\nh2 forged"`},
+		{"escape", []string{"x\x1b[2Kb"}, `h1, "x\x1b[2Kb"`},
+		{"delete", []string{"x\x7fy"}, `h1, "x\x7fy"`},
+		{"escaped limit", []string{"x\n12345678901234567"}, `h1, "x\n12345678901234...`},
+		{"printable", []string{"web.test", "192.0.2.1"}, "h1, web.test, 192.0.2.1"},
+		{"exact limit", []string{"123456789012345678901"}, "h1, 123456789012345678901"},
+		{"over limit", []string{"1234567890123456789012"}, "h1, 123456789012345678..."},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			dir := pkiDir(t)
+			store := pki.NewStore(dir, []string{"age1x"}, nil)
+			ca, err := store.LoadCA(t.Context())
+			if err != nil {
+				t.Fatal(err)
+			}
+			cert, err := ca.IssueCert(&pki.CertRequest{
+				Hostname: "h1",
+				SANs:     tc.sans,
+				Validity: 24 * time.Hour,
+			})
+			if err != nil {
+				t.Fatal(err)
+			}
+			if err := store.SaveHostCert(cert); err != nil {
+				t.Fatal(err)
+			}
+			out, err := runCLI(t, "pki", "status", "--pki-dir", dir)
+			if err != nil {
+				t.Fatal(err)
+			}
+			_, rows, _ := strings.Cut(out, "\n"+strings.Repeat("-", 90)+"\n")
+			if strings.Count(rows, "\n") != 1 || !strings.HasPrefix(rows, "h1 ") || strings.Contains(out, "ERROR") ||
+				strings.Contains(out, "\nh2 forged") || strings.ContainsAny(out, "\x1b\x7f") ||
+				!strings.HasSuffix(rows, " "+tc.want+"\n") {
+				t.Errorf("status = %q, want one h1 row with SAN column %q", out, tc.want)
+			}
+		})
+	}
+}
+
 func pkiDir(t *testing.T) string {
 	t.Helper()
 	// rootCmd() resets the global flags that a run leaves set.

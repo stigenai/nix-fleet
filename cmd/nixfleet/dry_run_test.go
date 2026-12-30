@@ -650,3 +650,16 @@ func TestKairosOSUpdateExitErrorsAndRollbackSynthesis(t *testing.T) {
 		}
 	})
 }
+
+func TestRunFailsWhenTheRemoteCommandFails(t *testing.T) {
+	// rootCmd() resets the global flags that a run leaves set.
+	t.Cleanup(func() { rootCmd() })
+	inventory, _ := fakeHost(t, "boom")
+	if out, err := runCLI(t, "-i", inventory, "run", "true"); err != nil {
+		t.Errorf("run of a good command: %v\n%s", err, out)
+	}
+	out, err := runCLI(t, "-i", inventory, "run", "boom")
+	if err == nil {
+		t.Errorf("run of a failed command: want an error\n%s", out)
+	}
+}
