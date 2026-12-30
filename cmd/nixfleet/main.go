@@ -14,6 +14,7 @@ import (
 	"strings"
 	"syscall"
 	"time"
+	"unicode"
 
 	"github.com/nixfleet/nixfleet/internal/agenttui"
 	"github.com/nixfleet/nixfleet/internal/apply"
@@ -4651,6 +4652,14 @@ Shows:
 						statusIcon = "✗ expired"
 					}
 
+					for i, san := range info.SANs {
+						for _, r := range san {
+							if !unicode.IsPrint(r) {
+								info.SANs[i] = fmt.Sprintf("%q", san)
+								break
+							}
+						}
+					}
 					sansStr := strings.Join(info.SANs, ", ")
 					if len(sansStr) > 25 {
 						sansStr = sansStr[:22] + "..."
