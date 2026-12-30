@@ -425,9 +425,9 @@ in
               homeManager = {
                 enable = true;
                 user = "fixture user $VALUE";
-                dotfilesPath = "/fixture dotfiles' $VALUE";
+              dotfilesPath = "fixture dotfiles' $VALUE";
                 branch = "-dotfiles $VALUE";
-                sshKeyPath = "/fixture ssh key' $VALUE";
+                sshKeyPath = "fixture ssh key' $VALUE";
                 configName = "fixture config $VALUE";
               };
             };
@@ -452,21 +452,49 @@ in
       -fixture URL $VALUE
       fixture key $VALUE
       fixture user $VALUE
-      /fixture dotfiles' $VALUE
+      fixture dotfiles' $VALUE
       -dotfiles $VALUE
-      /fixture ssh key' $VALUE
+      fixture ssh key' $VALUE
       fixture config $VALUE
       EXPECTED
 
       export FIXTURE_ROOT="$PWD"
+      export REPO_ROOT="$PWD"
       mkdir -p bin "fixture repo's \$VALUE"
+      export DOTFILES="fixture dotfiles' \$VALUE"
+      export KEY="fixture ssh key' \$VALUE"
+      mkdir -p "fixture repo's \$VALUE/$DOTFILES/.git"
+      touch "fixture repo's \$VALUE/$KEY"
       sed -e '/export PATH=/d' \
           -e "s|/var/log/nixfleet/pull.log|$PWD/pull.log|g" \
           -e "s|/var/run/nixfleet-pull.lock|$PWD/pull.lock|g" "$script" > pull
       cat > bin/git <<'SH'
       #!/usr/bin/env bash
       set -eu
-      test "$PWD" = "$FIXTURE_ROOT/fixture repo's \$VALUE"
+      if [[ "$1" = -C ]]; then
+        test "$2" = "$DOTFILES"
+        shift 2
+        case "$1" in
+          fetch)
+            [[ "$#" = 4 && "$2" = -- && "$3" = origin && "$4" = '-dotfiles $VALUE' ]]
+            if [[ "$FIXTURE_ROOT" = "$REPO_ROOT" ]]; then
+              sh -c "$GIT_SSH_COMMAND"
+            else
+              [[ "''${VIA_SUDO:-}" = yes && -z "''${GIT_SSH_COMMAND:-}" ]]
+            fi
+            touch "$FIXTURE_ROOT/dotfiles-fetch-ok"
+            ;;
+          reset) [[ "$#" = 3 && "$2" = --hard && "$3" = 'origin/-dotfiles $VALUE' ]] ;;
+          *) exit 1 ;;
+        esac
+        exit
+      fi
+      if [[ "''${PWD##*/}" = "$DOTFILES" ]]; then
+        [[ "$1" = rev-parse ]]
+        printf '%s\n' "$2"
+        exit
+      fi
+      test "$PWD" = "$REPO_ROOT/fixture repo's \$VALUE"
       case "$1" in
         rev-parse) printf '%s\n' same ;;
         fetch)
@@ -497,11 +525,45 @@ in
       [[ "''${11}" = *'"host":"fixture $VALUE"'* ]]
       touch "$FIXTURE_ROOT/curl-ok"
       SH
-      chmod +x bin/git bin/flock bin/curl
+      cat > bin/sudo <<'SH'
+      #!/usr/bin/env bash
+      set -eu
+      [[ "$1" = -u && "$2" = 'fixture user $VALUE' ]]
+      shift 2
+      VIA_SUDO=yes exec "$@"
+      SH
+      cat > bin/ssh <<'SH'
+      #!/usr/bin/env bash
+      set -eu
+      [[ "$#" = 8 && "$1" = -i && "$2" = "$KEY" ]]
+      [[ "$3 $4 $5 $6 $7 $8" = '-o IdentitiesOnly=yes -o ControlPath=none -o StrictHostKeyChecking=accept-new' ]]
+      SH
+      cat > bin/chown <<'SH'
+      #!/usr/bin/env bash
+      set -eu
+      [[ "$#" = 4 && "$1" = -R && "$2" = -- ]]
+      [[ "$3" = 'fixture user $VALUE:fixture user $VALUE' && "$4" = "$DOTFILES" ]]
+      SH
+      cat > bin/nix <<'SH'
+      #!/usr/bin/env bash
+      set -eu
+      [[ "''${PWD##*/}" = "$DOTFILES" && "$HOME" = '/home/fixture user $VALUE' ]]
+      [[ "$#" = 6 && "$1 $2 $3 $4 $5" = 'run home-manager -- switch --flake' ]]
+      [[ "$6" = '.#fixture config $VALUE' ]]
+      touch "$FIXTURE_ROOT/switch-ok"
+      SH
+      chmod +x bin/*
       patchShebangs bin
       PATH="$PWD/bin:$PATH" VALUE=expanded bash pull
       test -f fetch-ok
       test -f curl-ok
+      test -f dotfiles-fetch-ok
+      test -f switch-ok
+      mkdir no-key
+      sed 's/^ *HM_SSH_KEY=.*/HM_SSH_KEY=/' pull > pull-no-key
+      FIXTURE_ROOT="$PWD/no-key" PATH="$PWD/bin:$PATH" VALUE=expanded bash pull-no-key
+      test -f no-key/dotfiles-fetch-ok
+      test -f no-key/switch-ok
       touch "$out"
     '';
 
