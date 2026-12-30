@@ -267,11 +267,12 @@ Host github.com
 }
 
 func (i *Installer) setupRepository(ctx context.Context, client Execer, config Config) error {
+	q := ssh.ShellQuote
 	// Check if repo exists. ExecSudo returns a nil result with its error, so
 	// this has to be checked before ExitCode is read: a dropped connection
 	// would otherwise panic, and `test -d` exiting non-zero is the normal
 	// "clone it" path, not a failure.
-	checkCmd := fmt.Sprintf("test -d %s/.git", config.RepoPath)
+	checkCmd := fmt.Sprintf("test -d %s", q(config.RepoPath+"/.git"))
 	result, err := client.ExecSudo(ctx, checkCmd)
 	if err != nil {
 		return fmt.Errorf("checking for an existing repository: %w", err)
@@ -279,7 +280,8 @@ func (i *Installer) setupRepository(ctx context.Context, client Execer, config C
 
 	if result.ExitCode != 0 {
 		// Clone repository
-		cloneCmd := fmt.Sprintf("git clone -b %s %s %s", config.Branch, config.RepoURL, config.RepoPath)
+		// "--" stops a URL or path that starts with "-" from being an option.
+		cloneCmd := fmt.Sprintf("git clone -b %s -- %s %s", q(config.Branch), q(config.RepoURL), q(config.RepoPath))
 		result, err := client.ExecSudo(ctx, cloneCmd)
 		if err != nil {
 			return err
@@ -288,8 +290,9 @@ func (i *Installer) setupRepository(ctx context.Context, client Execer, config C
 			return fmt.Errorf("git clone failed: %s", result.Stderr)
 		}
 	} else {
-		// Update repository (wrap in bash because cd is a shell builtin)
-		updateCmd := fmt.Sprintf("bash -c 'cd %s && git fetch origin && git reset --hard origin/%s'", config.RepoPath, config.Branch)
+		// Update repository
+		repo := q(config.RepoPath)
+		updateCmd := fmt.Sprintf("git -C %s fetch origin && git -C %s reset --hard %s", repo, repo, q("origin/"+config.Branch))
 		result, err := client.ExecSudo(ctx, updateCmd)
 		if err != nil {
 			return err
