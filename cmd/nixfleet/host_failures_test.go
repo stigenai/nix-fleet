@@ -5,6 +5,7 @@ import (
 	"net"
 	"os"
 	"path/filepath"
+	"regexp"
 	"slices"
 	"strings"
 	"testing"
@@ -20,7 +21,8 @@ var testHash, otherHash = strings.Repeat("0123456789abcdef", 4), strings.Repeat(
 const testImage = "ghcr.io/stigenai/k0s-kairos/base:v4.9.2@sha256:0000000000000000000000000000000000000000000000000000000000000000"
 
 // failureInventory writes the named hosts, all of one base. "bad" refuses the
-// connection. Each other name reaches the fakeHost server.
+// connection. Each other name reaches the fakeHost server. The server gives
+// sickReplies to "sick".
 func failureInventory(t *testing.T, fake, base string, names ...string) string {
 	t.Helper()
 	data, err := os.ReadFile(fake)
@@ -46,6 +48,9 @@ func failureInventory(t *testing.T, fake, base string, names ...string) string {
 		h := map[string]any{"addr": "127.0.0.1", "base": base, "ssh_user": "root", "ssh_port": port}
 		if name == "bad" {
 			h["ssh_port"] = closed
+		}
+		if name == "sick" {
+			h["ssh_user"] = "sick"
 		}
 		inv.Hosts[name] = h
 	}
@@ -459,6 +464,136 @@ func TestHostFailures(t *testing.T) {
 		}
 		if out, _, err = run(t, []string{"NIXFLEET_STATE"}, "ubuntu", []string{"h1"}, permissionDrift(t, "/etc/x"), fix); err != nil {
 			t.Fatalf("state save warning: %v\n%s", err, out)
+		}
+	})
+}
+
+func TestReportHostFailures(t *testing.T) {
+	t.Cleanup(func() { rootCmd(); fakeReplies, sickReplies = nil, nil })
+
+	// nix fails the build of each host whose name starts with "broken".
+	const nixStub = `#!/bin/sh
+case "$*" in
+*path-info*) echo '[{"closureSize":1048576}]' ;;
+*Configurations.broken*) echo boom >&2; exit 1 ;;
+build*) echo /nix/store/good-system ;;
+*) exit 1 ;;
+esac
+`
+	run := func(t *testing.T, hosts []string, good, sick [][2]string, args ...string) (string, error) {
+		t.Helper()
+		fakeReplies, sickReplies = good, sick
+		fake, _ := fakeHost(t)
+		if err := os.WriteFile(filepath.Join(os.Getenv("HOME"), "nix"), []byte(nixStub), 0700); err != nil {
+			t.Fatal(err)
+		}
+		return runCLI(t, append([]string{"-i", failureInventory(t, fake, "ubuntu", hosts...), "-f", t.TempDir()}, args...)...)
+	}
+
+	const (
+		state = "then cat "
+		probe = "/var/run/reboot-required &&"
+		pull  = "test -f /usr/local/bin/nixfleet-pull"
+		k0s   = "sudo k0s status"
+	)
+	k0sUp := [][2]string{{k0s, "cluster-up\n"}}
+
+	// Each pattern matches the output of one host, so the order of hosts is free.
+	for _, tt := range []struct {
+		name string
+		args []string
+		good [][2]string // replies to h1, and to "sick" if sick has no match
+		sick [][2]string
+		bad  string // the failed host
+		diag string // its diagnostic
+		ok   string // the result of h1
+	}{
+		{"Plan", []string{"plan"}, nil, nil, "broken", `Host: broken .*\n  ERROR: nix build failed`, `Host: h1 .*\n  Status: NEW DEPLOYMENT`},
+		{"Status", []string{"status"}, nil, nil, "bad", `(?m)^bad .*connection failed$`, `(?m)^h1 +ubuntu +127\.0\.0\.1 +no `},
+		{"Status/all", []string{"status", "--all"}, nil, nil, "bad", `(?m)^bad .*connection failed$`, `(?m)^h1 +ubuntu +127\.0\.0\.1 +no +- `},
+		{"Drift", []string{"drift", "status"}, nil, nil, "bad", `(?m)^bad +error .*refused`, `(?m)^h1 +no `},
+		{"Drift/read", []string{"drift", "status"}, nil, [][2]string{{state, dropReply}}, "sick", `(?m)^sick +error .*reading state`, `(?m)^h1 +no `},
+		{"Drift/invalid", []string{"drift", "status"}, nil, [][2]string{{state, "nope"}}, "sick", `(?m)^sick +error .*parsing state`, `(?m)^h1 +no `},
+		{"Reboot", []string{"reboot", "status"}, nil, nil, "bad", `(?m)^bad +ubuntu +error .*refused`, `(?m)^h1 +ubuntu +no `},
+		{"Reboot/probe", []string{"reboot", "status"}, nil, [][2]string{{probe, dropReply}}, "sick", `(?m)^sick +ubuntu +error .*reboot-required`, `(?m)^h1 +ubuntu +no `},
+		{"Pull", []string{"pull-mode", "status"}, nil, nil, "bad", `bad:\n  Connection failed: `, `h1:\n  Pull mode: not installed`},
+		{"Pull/probe", []string{"pull-mode", "status"}, nil, [][2]string{{pull, dropReply}}, "sick", `sick:\n  Status check failed: `, `h1:\n  Pull mode: not installed`},
+		{"K0s", []string{"k0s", "status"}, k0sUp, nil, "bad", `bad: Connection failed: `, `h1:\ncluster-up`},
+		{"K0s/transport", []string{"k0s", "status"}, k0sUp, [][2]string{{k0s, dropReply}}, "sick", `sick: k0s status failed: `, `h1:\ncluster-up`},
+		{"K0s/exit status", []string{"k0s", "status"}, k0sUp, [][2]string{{k0s, failReply}}, "sick", `sick: k0s status failed: exit status 1`, `h1:\ncluster-up`},
+	} {
+		t.Run(tt.name, func(t *testing.T) {
+			out, err := run(t, []string{tt.bad, "h1"}, tt.good, tt.sick, tt.args...)
+			for _, want := range []string{tt.diag, tt.ok} {
+				if !regexp.MustCompile(want).MatchString(out) {
+					t.Errorf("no match for %q:\n%s", want, out)
+				}
+			}
+			if err == nil || !strings.Contains(err.Error(), "1 host(s) failed") {
+				t.Errorf("want 1 failed host, got %v\n%s", err, out)
+			}
+			if out, err := run(t, []string{"h1"}, tt.good, tt.sick, tt.args...); err != nil || !regexp.MustCompile(tt.ok).MatchString(out) {
+				t.Errorf("success: %v\n%s", err, out)
+			}
+		})
+	}
+
+	t.Run("Plan/summary", func(t *testing.T) {
+		out, _ := run(t, []string{"broken", "h1"}, nil, nil, "plan")
+		if !strings.Contains(out, "Summary: 1 with changes, 0 up-to-date\nRun 'nixfleet apply'") {
+			t.Fatalf("summary:\n%s", out)
+		}
+	})
+
+	t.Run("two failures", func(t *testing.T) {
+		for _, tt := range []struct {
+			args  []string
+			hosts []string
+			sick  [][2]string
+		}{
+			{[]string{"plan"}, []string{"broken", "broken2"}, nil},
+			{[]string{"status"}, []string{"bad", "sick"}, nil},
+			{[]string{"drift", "status"}, []string{"bad", "sick"}, [][2]string{{state, dropReply}}},
+			{[]string{"reboot", "status"}, []string{"bad", "sick"}, [][2]string{{probe, dropReply}}},
+			{[]string{"pull-mode", "status"}, []string{"bad", "sick"}, [][2]string{{pull, dropReply}}},
+			{[]string{"k0s", "status"}, []string{"bad", "sick"}, [][2]string{{k0s, dropReply}}},
+		} {
+			// status counts a refused connection only.
+			want := "2 host(s) failed"
+			if tt.args[0] == "status" {
+				want = "1 host(s) failed"
+			}
+			out, err := run(t, tt.hosts, nil, tt.sick, tt.args...)
+			if err == nil || !strings.Contains(err.Error(), want) {
+				t.Errorf("%q: want %q, got %v\n%s", tt.args, want, err, out)
+			}
+		}
+	})
+
+	// Advisory states and best-effort lookups do not fail a report.
+	t.Run("advisory", func(t *testing.T) {
+		for _, tt := range []struct {
+			name    string
+			args    []string
+			host    string
+			replies [][2]string
+			want    string
+		}{
+			{"plan offline", []string{"plan"}, "bad", nil, "NEW DEPLOYMENT"},
+			{"status generation", []string{"status"}, "h1", [][2]string{{"readlink", dropReply}}, "unknown"},
+			{"drift empty", []string{"drift", "status"}, "h1", [][2]string{{state, "{}"}}, "h1"},
+			{"drift found", []string{"drift", "status"}, "h1", [][2]string{{state, `{"drift_detected":true}`}}, "YES"},
+			{"reboot required", []string{"reboot", "status"}, "h1", [][2]string{{probe, "yes\n"}}, "YES"},
+			{"timer inactive", []string{"pull-mode", "status"}, "h1", [][2]string{{pull, "installed\n"}}, "Timer: inactive"},
+			{"k0s not running", []string{"k0s", "status"}, "h1", [][2]string{{k0s, "not running\n"}}, "h1: k0s not running"},
+			{"k0s details", []string{"k0s", "status", "--state"}, "h1", [][2]string{{state, failReply}, {k0s, "cluster-up\n"}, {"k0s", failReply}}, "cluster-up"},
+		} {
+			t.Run(tt.name, func(t *testing.T) {
+				out, err := run(t, []string{tt.host}, tt.replies, nil, tt.args...)
+				if err != nil || !strings.Contains(out, tt.want) {
+					t.Fatalf("want %q: %v\n%s", tt.want, err, out)
+				}
+			})
 		}
 	})
 }
