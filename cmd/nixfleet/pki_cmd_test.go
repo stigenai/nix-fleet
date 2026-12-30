@@ -309,7 +309,7 @@ func TestPKIStatusSANs(t *testing.T) {
 		want string
 	}{
 		{"newline", []string{"x\nh2 forged"}, `h1, "x\nh2 forged"`},
-		{"escape", []string{"x\x1b(2Kb"}, `h1, "x\x1b(2Kb"`},
+		{"escape", []string{"x\x1b[2Kb"}, `h1, "x\x1b[2Kb"`},
 		{"delete", []string{"x\x7fy"}, `h1, "x\x7fy"`},
 		{"escaped limit", []string{"x\n12345678901234567"}, `h1, "x\n12345678901234...`},
 		{"printable", []string{"web.test", "192.0.2.1"}, "h1, web.test, 192.0.2.1"},
