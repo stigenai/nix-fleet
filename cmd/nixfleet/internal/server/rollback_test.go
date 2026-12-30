@@ -5,6 +5,7 @@ import (
 	"crypto/rand"
 	"encoding/binary"
 	"encoding/pem"
+	"io"
 	"net"
 	"net/http"
 	"net/http/httptest"
@@ -22,8 +23,9 @@ import (
 )
 
 // rollbackHost makes web1 a loopback SSH server. It returns a function that
-// gives the commands sent since its last call.
-func rollbackHost(t *testing.T, ts *TestServer) func() []string {
+// gives the commands sent since its last call. reply gives the result of each
+// command. A nil reply makes each command succeed with no output.
+func rollbackHost(t *testing.T, ts *TestServer, reply func(string) (stdout, stderr string, status uint32)) func() []string {
 	t.Helper()
 	_, key, err := ed25519.GenerateKey(rand.Reader)
 	if err != nil {
@@ -73,7 +75,14 @@ func rollbackHost(t *testing.T, ts *TestServer) func() []string {
 					mu.Lock()
 					commands = append(commands, string(req.Payload[4:]))
 					mu.Unlock()
-					_, _ = channel.SendRequest("exit-status", false, binary.BigEndian.AppendUint32(nil, 0))
+					var status uint32
+					if reply != nil {
+						var stdout, stderr string
+						stdout, stderr, status = reply(string(req.Payload[4:]))
+						_, _ = io.WriteString(channel, stdout)
+						_, _ = io.WriteString(channel.Stderr(), stderr)
+					}
+					_, _ = channel.SendRequest("exit-status", false, binary.BigEndian.AppendUint32(nil, status))
 					return
 				}
 			}()
@@ -127,7 +136,7 @@ func TestRollbackHostGeneration(t *testing.T) {
 		t.Errorf("refused values made %d connections", offline.calls)
 	}
 
-	commands := rollbackHost(t, ts)
+	commands := rollbackHost(t, ts, nil)
 	for query, want := range map[string]string{
 		"":                     "--rollback",
 		"?generation=previous": "--rollback",
