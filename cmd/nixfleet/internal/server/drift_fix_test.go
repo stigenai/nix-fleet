@@ -93,7 +93,7 @@ func TestHandleDriftFixReportsFailures(t *testing.T) {
 					for _, word := range []string{"chmod", "chown"} {
 						got := slices.ContainsFunc(sent, func(c string) bool { return strings.Contains(c, word) && strings.Contains(c, path) })
 						// A failed chmod stops the chown of that file.
-						want := slices.Contains(tt.repairs, path) && !(word == "chown" && tt.files[path] == chmod)
+						want := slices.Contains(tt.repairs, path) && (word != "chown" || tt.files[path] != chmod)
 						if got != want {
 							t.Fatalf("%s %s: sent %v, want %v: %q", word, path, got, want, sent)
 						}
