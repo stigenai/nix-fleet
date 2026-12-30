@@ -102,6 +102,18 @@ type Execer interface {
 
 type Installer struct{}
 
+const intervalNumber = `[1-9][0-9]{0,5}`
+const intervalPair = intervalNumber + ` ?(?:s|sec|second|seconds|m|min|minute|minutes|h|hr|hour|hours|d|day|days|w|week|weeks)`
+
+var intervalPattern = regexp.MustCompile(`^(?:` + intervalNumber + `|` + intervalPair + `(?: ?` + intervalPair + `)*)$`)
+
+func ValidateInterval(interval string) error {
+	if !intervalPattern.MatchString(interval) {
+		return fmt.Errorf("unsupported --interval %q: use a time span such as 15min or 1h 30min", interval)
+	}
+	return nil
+}
+
 // NewInstaller creates a new pull mode installer
 func NewInstaller() *Installer {
 	return &Installer{}
@@ -110,6 +122,9 @@ func NewInstaller() *Installer {
 // Install sets up pull mode on a host
 func (i *Installer) Install(ctx context.Context, client *ssh.Client, config Config) error {
 	if err := validateSSHKeyPath(config.SSHKeyPath); err != nil {
+		return err
+	}
+	if err := ValidateInterval(config.Interval); err != nil {
 		return err
 	}
 	if err := validateWebhookConfig(config); err != nil {

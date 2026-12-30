@@ -12,7 +12,7 @@ type quoteExec struct{ commands []string }
 
 func (e *quoteExec) Exec(_ context.Context, cmd string) (*ssh.ExecResult, error) {
 	e.commands = append(e.commands, cmd)
-	return &ssh.ExecResult{Stdout: "abc  x"}, nil
+	return &ssh.ExecResult{Stdout: "644 root root"}, nil
 }
 
 func (e *quoteExec) ExecSudo(ctx context.Context, cmd string) (*ssh.ExecResult, error) {
@@ -49,7 +49,7 @@ func TestCheckDriftQuotesPath(t *testing.T) {
 		t.Fatal(err)
 	}
 	q := ssh.ShellQuote(path)
-	want := []string{"sha256sum -- " + q + " 2>/dev/null", "stat -c '%a %U %G' -- " + q + " 2>/dev/null"}
+	want := []string{"sha256sum -- " + q + " 2>/dev/null", "stat -c '%a %U %G' -- " + q + " 2>/dev/null || stat -f '%Lp %Su %Sg' -- " + q + " 2>/dev/null"}
 	if !slices.Equal(client.commands, want) {
 		t.Errorf("commands = %q, want %q", client.commands, want)
 	}

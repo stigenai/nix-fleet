@@ -396,6 +396,7 @@ func (m *Manager) CheckDrift(ctx context.Context, client Execer, expectedFiles m
 	var results []DriftResult
 
 	for path, expected := range expectedFiles {
+		word := ssh.ShellQuote(path)
 		result := DriftResult{
 			Path:     path,
 			Expected: expected,
@@ -405,12 +406,16 @@ func (m *Manager) CheckDrift(ctx context.Context, client Execer, expectedFiles m
 		// pipeline is the *last* command's, and cut exits 0 for empty input, so
 		// a missing file came back as a successful empty hash and was reported
 		// as content drift. No file could ever reach DriftStatusMissing.
-		hashCmd := fmt.Sprintf("sha256sum -- %s 2>/dev/null", ssh.ShellQuote(path))
+		hashCmd := fmt.Sprintf("sha256sum -- %s 2>/dev/null", word)
 		if expected.FollowSymlink {
-			hashCmd = fmt.Sprintf("if command -v sha256sum >/dev/null; then sha256sum -- %s; else shasum -a 256 -- %s; fi", ssh.ShellQuote(path), ssh.ShellQuote(path))
+			hashCmd = fmt.Sprintf("if command -v sha256sum >/dev/null; then sha256sum -- %s; else shasum -a 256 -- %s; fi", word, word)
 		}
 		hashResult, err := client.Exec(ctx, hashCmd)
-		if err != nil || hashResult == nil || hashResult.ExitCode != 0 {
+		if err != nil {
+			// The probe did not run. That does not show that the file is absent.
+			return nil, fmt.Errorf("hashing %s: %w", path, err)
+		}
+		if hashResult == nil || hashResult.ExitCode != 0 {
 			result.Status = DriftStatusMissing
 			results = append(results, result)
 			continue
@@ -429,19 +434,25 @@ func (m *Manager) CheckDrift(ctx context.Context, client Execer, expectedFiles m
 		result.Actual.Hash = currentHash
 
 		// Get current permissions
-		statCmd := fmt.Sprintf("stat -c '%%a %%U %%G' -- %s 2>/dev/null", ssh.ShellQuote(path))
+		// macOS stat has no -c. Neither form here follows a symlink.
+		statCmd := fmt.Sprintf("stat -c '%%a %%U %%G' -- %s 2>/dev/null || stat -f '%%Lp %%Su %%Sg' -- %s 2>/dev/null", word, word)
 		if expected.FollowSymlink {
-			statCmd = fmt.Sprintf("stat -L -c '%%a %%U %%G' -- %s 2>/dev/null || stat -L -f '%%Lp %%Su %%Sg' -- %s 2>/dev/null", ssh.ShellQuote(path), ssh.ShellQuote(path))
+			statCmd = fmt.Sprintf("stat -L -c '%%a %%U %%G' -- %s 2>/dev/null || stat -L -f '%%Lp %%Su %%Sg' -- %s 2>/dev/null", word, word)
 		}
 		statResult, err := client.Exec(ctx, statCmd)
-		if err == nil && statResult != nil && statResult.ExitCode == 0 {
-			parts := strings.Fields(statResult.Stdout)
-			if len(parts) >= 3 {
-				result.Actual.Mode = parts[0]
-				result.Actual.Owner = parts[1]
-				result.Actual.Group = parts[2]
-			}
+		if err != nil {
+			return nil, fmt.Errorf("stat %s: %w", path, err)
 		}
+		var parts []string
+		if statResult != nil && statResult.ExitCode == 0 {
+			parts = strings.Fields(statResult.Stdout)
+		}
+		if len(parts) < 3 {
+			return nil, fmt.Errorf("stat %s: no mode and owner", path)
+		}
+		result.Actual.Mode = parts[0]
+		result.Actual.Owner = parts[1]
+		result.Actual.Group = parts[2]
 
 		// Compare
 		if currentHash != expected.Hash {
@@ -497,16 +508,32 @@ func (m *Manager) FixDrift(ctx context.Context, client Execer, drift DriftResult
 	// This is a placeholder - real implementation would copy from store path
 
 	// Fix permissions
-	chmodCmd := fmt.Sprintf("chmod -- %s %s", ssh.ShellQuote(drift.Expected.Mode), ssh.ShellQuote(drift.Path))
-	if _, err := client.ExecSudo(ctx, chmodCmd); err != nil {
+	word := ssh.ShellQuote(drift.Path)
+	chmodCmd := fmt.Sprintf("chmod -- %s %s", ssh.ShellQuote(drift.Expected.Mode), word)
+	if err := execFix(ctx, client, chmodCmd); err != nil {
 		return fmt.Errorf("fixing mode: %w", err)
 	}
 
-	chownCmd := fmt.Sprintf("chown -- %s %s", ssh.ShellQuote(drift.Expected.Owner+":"+drift.Expected.Group), ssh.ShellQuote(drift.Path))
-	if _, err := client.ExecSudo(ctx, chownCmd); err != nil {
+	chownCmd := fmt.Sprintf("chown -- %s %s", ssh.ShellQuote(drift.Expected.Owner+":"+drift.Expected.Group), word)
+	if err := execFix(ctx, client, chownCmd); err != nil {
 		return fmt.Errorf("fixing ownership: %w", err)
 	}
 
+	return nil
+}
+
+// execFix runs one repair command and fails on a non-zero remote exit status.
+func execFix(ctx context.Context, client Execer, cmd string) error {
+	result, err := client.ExecSudo(ctx, cmd)
+	if err != nil {
+		return err
+	}
+	if result == nil {
+		return fmt.Errorf("no result")
+	}
+	if result.ExitCode != 0 {
+		return fmt.Errorf("exit status %d: %s", result.ExitCode, strings.TrimSpace(result.Stderr))
+	}
 	return nil
 }
 
