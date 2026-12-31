@@ -13,6 +13,7 @@ import (
 	"github.com/nixfleet/nixfleet/internal/nix"
 	"github.com/nixfleet/nixfleet/internal/osupdate"
 	"github.com/nixfleet/nixfleet/internal/ssh"
+	"github.com/nixfleet/nixfleet/internal/state"
 )
 
 // hostileText has ESC, CR, C1 CSI, DEL and a raw 0x9B byte.
@@ -202,4 +203,13 @@ func TestRemoteTextIsCleanInErrors(t *testing.T) {
 			checkClean(t, "error", err.Error(), tt.want)
 		})
 	}
+}
+
+// previous_digest comes from the host's own state file.
+func TestRollbackTargetErrorIsClean(t *testing.T) {
+	_, err := resolveKairosRollbackTarget(&state.KairosState{PreviousDigest: hostileText}, false)
+	if err == nil {
+		t.Fatal("want an error")
+	}
+	checkClean(t, "error", err.Error(), "digest a\ufffdboom")
 }
