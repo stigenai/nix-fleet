@@ -10,9 +10,11 @@ import (
 	"path/filepath"
 	"regexp"
 	"runtime"
+	"slices"
 	"strings"
 	"syscall"
 	"time"
+	"unicode"
 
 	"github.com/nixfleet/nixfleet/internal/agenttui"
 	"github.com/nixfleet/nixfleet/internal/apply"
@@ -87,6 +89,7 @@ It provides Ansible-like UX for:
   - Rolling deployments with canary support`,
 		Version:           version,
 		PersistentPreRunE: refuseDryRun,
+		SilenceErrors:     true, // main() prints the error
 	}
 
 	// Global flags
@@ -206,6 +209,7 @@ Compares desired configuration against current deployed state to show:
 
 			changedCount := 0
 			upToDateCount := 0
+			failed := 0
 
 			for _, host := range hosts {
 				fmt.Printf("Host: %s (%s @ %s)\n", host.Name, host.Base, host.Addr)
@@ -213,6 +217,7 @@ Compares desired configuration against current deployed state to show:
 				closure, err := evaluator.BuildHost(ctx, host.Name, host.Base)
 				if err != nil {
 					fmt.Printf("  ERROR: %v\n\n", err)
+					failed++
 					continue
 				}
 
@@ -276,6 +281,9 @@ Compares desired configuration against current deployed state to show:
 				fmt.Println("Run 'nixfleet apply' to deploy changes")
 			}
 
+			if failed > 0 {
+				return fmt.Errorf("%d host(s) failed plan", failed)
+			}
 			return nil
 		},
 	}
@@ -581,9 +589,11 @@ Use --all to show extended status including update counts and drift.`,
 				fmt.Printf("%-20s %-8s %-15s %-10s %s\n", "----", "----", "-------", "------", "-------")
 			}
 
+			failed := 0
 			for _, host := range hosts {
 				client, err := pool.GetWithUser(ctx, host.Addr, host.SSHPort, host.SSHUser)
 				if err != nil {
+					failed++
 					if showAll {
 						fmt.Printf("%-18s %-7s %-15s %-6s %-6s %-8s %s\n", host.Name, host.Base, host.Addr, "?", "?", "?", "connection failed")
 					} else {
@@ -683,6 +693,9 @@ Use --all to show extended status including update counts and drift.`,
 				}
 			}
 
+			if failed > 0 {
+				return fmt.Errorf("%d host(s) failed status", failed)
+			}
 			return nil
 		},
 	}
@@ -787,6 +800,7 @@ func osUpdateCheckCmd() *cobra.Command {
 
 			fmt.Printf("Checking updates on %d host(s)...\n\n", len(targetHosts))
 
+			failed := 0
 			for _, host := range targetHosts {
 				if host.Base == inventory.BaseNixOS {
 					fmt.Printf("%s (nixos): managed via 'nixfleet nix update' / 'nixfleet apply'\n\n", host.Name)
@@ -795,13 +809,13 @@ func osUpdateCheckCmd() *cobra.Command {
 
 				driver, err := osupdate.DriverForBase(host.Base)
 				if err != nil {
-					fmt.Printf("%s: unsupported base %s - %v\n\n", host.Name, host.Base, err)
-					continue
+					return fmt.Errorf("%s: %w", host.Name, err)
 				}
 
 				client, err := pool.GetWithUser(ctx, host.Addr, host.SSHPort, host.SSHUser)
 				if err != nil {
 					fmt.Printf("%s: connection failed - %v\n", host.Name, err)
+					failed++
 					continue
 				}
 
@@ -811,6 +825,7 @@ func osUpdateCheckCmd() *cobra.Command {
 				})
 				if err != nil {
 					fmt.Printf("%s: check failed - %v\n", host.Name, err)
+					failed++
 					continue
 				}
 
@@ -861,6 +876,9 @@ func osUpdateCheckCmd() *cobra.Command {
 				fmt.Println()
 			}
 
+			if failed > 0 {
+				return fmt.Errorf("%d host(s) failed OS update check", failed)
+			}
 			return nil
 		},
 	}
@@ -1017,6 +1035,7 @@ Strategies:
 						}
 					}
 
+					rebootFailed := false
 					if result.RebootRequired {
 						fmt.Printf("  Reboot required\n")
 						if allowReboot {
@@ -1024,17 +1043,23 @@ Strategies:
 								fmt.Printf("  Scheduling reboot in %v...\n", rebootDelay)
 								if err := driver.ScheduleReboot(ctx, client, rebootDelay); err != nil {
 									fmt.Printf("  Failed to schedule reboot: %v\n", err)
+									rebootFailed = true
 								}
 							} else {
 								fmt.Printf("  Rebooting immediately...\n")
 								if err := driver.ScheduleReboot(ctx, client, 1*time.Minute); err != nil {
 									fmt.Printf("  Failed to schedule reboot: %v\n", err)
+									rebootFailed = true
 								}
 							}
 						}
 					}
 
-					totalUpdated++
+					if rebootFailed {
+						totalFailed++
+					} else {
+						totalUpdated++
+					}
 
 					// Cleanup old packages (safe no-op on Kairos)
 					if err := driver.Cleanup(ctx, client); err != nil {
@@ -1080,7 +1105,7 @@ func resolveKairosRollbackTarget(ks *state.KairosState, allowMutable bool) (stri
 	prevImg := strings.TrimSpace(ks.PreviousImage)
 	prevDigest := strings.TrimSpace(ks.PreviousDigest)
 	if prevImg == "" {
-		return "", fmt.Errorf("previous Kairos digest %s has no recorded image repository (pass --to <image@sha256:...>)", prevDigest)
+		return "", fmt.Errorf("previous Kairos digest %s has no recorded image repository (pass --to <image@sha256:...>)", ssh.CleanText(prevDigest))
 	}
 
 	if _, _, err := osupdate.ValidateKairosImageRef(prevImg, false); err == nil {
@@ -1236,9 +1261,10 @@ any reboot flag. Use --reboot to schedule a coordinated reboot afterward.`,
 					}
 					if err := kd.ScheduleReboot(ctx, client, delay); err != nil {
 						fmt.Printf("%s: failed to schedule reboot: %v\n", host.Name, err)
-					} else {
-						fmt.Printf("%s: scheduled reboot in %v\n", host.Name, delay)
+						failed++
+						continue
 					}
+					fmt.Printf("%s: scheduled reboot in %v\n", host.Name, delay)
 				}
 				rolledBack++
 			}
@@ -1309,6 +1335,7 @@ Policies:
 
 			fmt.Printf("Configuring %s policy on %d host(s)...\n\n", policy, len(targetHosts))
 
+			failed := 0
 			for _, host := range targetHosts {
 				if !host.IsAptManaged() {
 					fmt.Printf("%s (%s): skipped (unattended-upgrades policy applies to apt-managed hosts only)\n", host.Name, host.Base)
@@ -1317,24 +1344,28 @@ Policies:
 
 				driver, err := osupdate.DriverForBase(host.Base)
 				if err != nil {
-					fmt.Printf("%s: failed - %v\n", host.Name, err)
-					continue
+					return fmt.Errorf("%s: %w", host.Name, err)
 				}
 
 				client, err := pool.GetWithUser(ctx, host.Addr, host.SSHPort, host.SSHUser)
 				if err != nil {
 					fmt.Printf("%s: connection failed - %v\n", host.Name, err)
+					failed++
 					continue
 				}
 
 				if err := driver.ConfigurePolicy(ctx, client, config); err != nil {
 					fmt.Printf("%s: failed - %v\n", host.Name, err)
+					failed++
 					continue
 				}
 
 				fmt.Printf("%s: OK\n", host.Name)
 			}
 
+			if failed > 0 {
+				return fmt.Errorf("%d host(s) failed update policy", failed)
+			}
 			return nil
 		},
 	}
@@ -1373,6 +1404,7 @@ func osUpdateHoldCmd() *cobra.Command {
 
 			fmt.Printf("Holding packages on %d host(s): %v\n\n", len(targetHosts), args)
 
+			failed := 0
 			for _, host := range targetHosts {
 				if !host.IsAptManaged() {
 					fmt.Printf("%s (%s): skipped (package holds require apt-managed host)\n", host.Name, host.Base)
@@ -1382,17 +1414,22 @@ func osUpdateHoldCmd() *cobra.Command {
 				client, err := pool.GetWithUser(ctx, host.Addr, host.SSHPort, host.SSHUser)
 				if err != nil {
 					fmt.Printf("%s: connection failed - %v\n", host.Name, err)
+					failed++
 					continue
 				}
 
 				if err := updater.HoldPackages(ctx, client, args); err != nil {
 					fmt.Printf("%s: failed - %v\n", host.Name, err)
+					failed++
 					continue
 				}
 
 				fmt.Printf("%s: OK\n", host.Name)
 			}
 
+			if failed > 0 {
+				return fmt.Errorf("%d host(s) failed package hold", failed)
+			}
 			return nil
 		},
 	}
@@ -1425,6 +1462,7 @@ func osUpdateUnholdCmd() *cobra.Command {
 
 			fmt.Printf("Removing hold from packages on %d host(s): %v\n\n", len(targetHosts), args)
 
+			failed := 0
 			for _, host := range targetHosts {
 				if !host.IsAptManaged() {
 					fmt.Printf("%s (%s): skipped (package holds require apt-managed host)\n", host.Name, host.Base)
@@ -1434,17 +1472,22 @@ func osUpdateUnholdCmd() *cobra.Command {
 				client, err := pool.GetWithUser(ctx, host.Addr, host.SSHPort, host.SSHUser)
 				if err != nil {
 					fmt.Printf("%s: connection failed - %v\n", host.Name, err)
+					failed++
 					continue
 				}
 
 				if err := updater.UnholdPackages(ctx, client, args); err != nil {
 					fmt.Printf("%s: failed - %v\n", host.Name, err)
+					failed++
 					continue
 				}
 
 				fmt.Printf("%s: OK\n", host.Name)
 			}
 
+			if failed > 0 {
+				return fmt.Errorf("%d host(s) failed package unhold", failed)
+			}
 			return nil
 		},
 	}
@@ -1486,6 +1529,12 @@ Always serial — one host at a time — to protect shared services.`,
 		RunE: func(cmd *cobra.Command, args []string) error {
 			ctx := cmd.Context()
 
+			if nextCodename != "" {
+				if err := osupdate.ValidateCodename(nextCodename); err != nil {
+					return fmt.Errorf("--next-codename: %w", err)
+				}
+			}
+
 			_, hosts, err := loadInventoryAndHosts(ctx)
 			if err != nil {
 				return err
@@ -1514,7 +1563,12 @@ Always serial — one host at a time — to protect shared services.`,
 
 			preHookFull := preHook
 			if len(stopUnits) > 0 {
-				stop := fmt.Sprintf("systemctl stop %s || true", strings.Join(stopUnits, " "))
+				// Fields keeps "a.service b.service" in one flag as two units.
+				units := strings.Fields(strings.Join(stopUnits, " "))
+				for i := range units {
+					units[i] = ssh.ShellQuote(units[i])
+				}
+				stop := fmt.Sprintf("systemctl stop -- %s || true", strings.Join(units, " "))
 				if preHookFull != "" {
 					preHookFull = stop + "; " + preHookFull
 				} else {
@@ -1723,6 +1777,7 @@ Always serial — one host at a time — to protect shared services.`,
 					continue
 				}
 				ok, got, err := updater.VerifyRelease(ctx, client, wantVer)
+				got = ssh.CleanText(got) // only the messages below use it
 				switch {
 				case err != nil:
 					fmt.Printf("  verification failed: %v\n", err)
@@ -1965,16 +2020,19 @@ func rebootStatusCmd() *cobra.Command {
 			fmt.Printf("%-20s %-10s %-15s %s\n", "HOST", "BASE", "REBOOT", "REASON")
 			fmt.Printf("%-20s %-10s %-15s %s\n", "----", "----", "------", "------")
 
+			failed := 0
 			for _, host := range hosts {
 				client, err := pool.GetWithUser(ctx, host.Addr, host.SSHPort, host.SSHUser)
 				if err != nil {
 					fmt.Printf("%-20s %-10s %-15s %s\n", host.Name, host.Base, "error", err.Error())
+					failed++
 					continue
 				}
 
 				status, err := orchestrator.CheckRebootRequired(ctx, client, host.Base)
 				if err != nil {
 					fmt.Printf("%-20s %-10s %-15s %s\n", host.Name, host.Base, "error", err.Error())
+					failed++
 					continue
 				}
 
@@ -1991,6 +2049,9 @@ func rebootStatusCmd() *cobra.Command {
 				fmt.Printf("%-20s %-10s %-15s %s\n", host.Name, host.Base, rebootStr, reason)
 			}
 
+			if failed > 0 {
+				return fmt.Errorf("%d host(s) failed reboot status", failed)
+			}
 			return nil
 		},
 	}
@@ -2199,8 +2260,11 @@ func runCmd() *cobra.Command {
 				fmt.Println()
 			}
 
-			fmt.Printf("Success: %d, Failed: %d\n", ssh.CountSuccess(results), ssh.CountErrors(results))
-
+			failed := ssh.CountErrors(results)
+			fmt.Printf("Success: %d, Failed: %d\n", ssh.CountSuccess(results), failed)
+			if failed > 0 {
+				return fmt.Errorf("command failed on %d host(s)", failed)
+			}
 			return nil
 		},
 	}
@@ -2306,21 +2370,27 @@ func cacheConfigureCmd() *cobra.Command {
 
 			fmt.Printf("Configuring cache on %d host(s)...\n\n", len(hosts))
 
+			failed := 0
 			for _, host := range hosts {
 				client, err := pool.GetWithUser(ctx, host.Addr, host.SSHPort, host.SSHUser)
 				if err != nil {
 					fmt.Printf("%s: connection failed - %v\n", host.Name, err)
+					failed++
 					continue
 				}
 
 				if err := mgr.ConfigureHostCache(ctx, client, host.Base); err != nil {
 					fmt.Printf("%s: failed - %v\n", host.Name, err)
+					failed++
 					continue
 				}
 
 				fmt.Printf("%s: OK\n", host.Name)
 			}
 
+			if failed > 0 {
+				return fmt.Errorf("%d host(s) failed cache configure", failed)
+			}
 			return nil
 		},
 	}
@@ -2425,22 +2495,30 @@ func secretsDeployCmd() *cobra.Command {
 			fmt.Printf("Note: Secret definitions should be in host config (nixfleet.secrets)\n")
 			fmt.Printf("Secrets directory: %s\n\n", secretsDir)
 
+			failed := 0
 			for _, host := range hosts {
 				client, err := pool.GetWithUser(ctx, host.Addr, host.SSHPort, host.SSHUser)
 				if err != nil {
 					fmt.Printf("%s: connection failed - %v\n", host.Name, err)
+					failed++
 					continue
 				}
 
 				// For now, just verify connectivity
 				// Full implementation would read secrets config from the host's nixfleet config
-				result, _ := client.Exec(ctx, "echo ok")
-				if result != nil && result.Stdout == "ok\n" {
+				result, err := client.Exec(ctx, "echo ok")
+				if err != nil || result.ExitCode != 0 || result.Stdout != "ok\n" {
+					fmt.Printf("%s: connection check failed\n", host.Name)
+					failed++
+				} else {
 					fmt.Printf("%s: ready (secrets would be deployed here)\n", host.Name)
 				}
 				_ = mgr // Use manager when secrets config is loaded
 			}
 
+			if failed > 0 {
+				return fmt.Errorf("%d host(s) failed secrets deploy", failed)
+			}
 			return nil
 		},
 	}
@@ -2941,11 +3019,12 @@ func driftCheckCmd() *cobra.Command {
 
 			fmt.Printf("Checking drift on %d host(s)...\n\n", len(hosts))
 
-			totalDrift := 0
+			totalDrift, failedHosts := 0, 0
 			for _, host := range hosts {
 				client, err := pool.GetWithUser(ctx, host.Addr, host.SSHPort, host.SSHUser)
 				if err != nil {
 					fmt.Printf("%s: connection failed - %v\n", host.Name, err)
+					failedHosts++
 					continue
 				}
 
@@ -2953,6 +3032,7 @@ func driftCheckCmd() *cobra.Command {
 				hostState, err := stateMgr.ReadState(ctx, client)
 				if err != nil {
 					fmt.Printf("%s: failed to read state - %v\n", host.Name, err)
+					failedHosts++
 					continue
 				}
 
@@ -2965,6 +3045,7 @@ func driftCheckCmd() *cobra.Command {
 				results, err := stateMgr.CheckDrift(ctx, client, hostState.ManagedFiles)
 				if err != nil {
 					fmt.Printf("%s: drift check failed - %v\n", host.Name, err)
+					failedHosts++
 					continue
 				}
 
@@ -3019,10 +3100,13 @@ func driftCheckCmd() *cobra.Command {
 			if totalDrift > 0 {
 				fmt.Printf("Total: %d file(s) with drift detected\n", totalDrift)
 				fmt.Println("Run 'nixfleet drift fix' to remediate drift")
-			} else {
+			} else if failedHosts == 0 {
 				fmt.Println("No drift detected across all hosts")
 			}
 
+			if failedHosts > 0 {
+				return fmt.Errorf("%d host(s) failed drift check", failedHosts)
+			}
 			return nil
 		},
 	}
@@ -3057,10 +3141,12 @@ a full re-apply is recommended as file contents come from the Nix store.`,
 
 			fmt.Printf("Fixing drift on %d host(s)...\n\n", len(hosts))
 
+			failedHosts := 0
 			for _, host := range hosts {
 				client, err := pool.GetWithUser(ctx, host.Addr, host.SSHPort, host.SSHUser)
 				if err != nil {
 					fmt.Printf("%s: connection failed - %v\n", host.Name, err)
+					failedHosts++
 					continue
 				}
 
@@ -3068,6 +3154,7 @@ a full re-apply is recommended as file contents come from the Nix store.`,
 				hostState, err := stateMgr.ReadState(ctx, client)
 				if err != nil {
 					fmt.Printf("%s: failed to read state - %v\n", host.Name, err)
+					failedHosts++
 					continue
 				}
 
@@ -3080,29 +3167,23 @@ a full re-apply is recommended as file contents come from the Nix store.`,
 				results, err := stateMgr.CheckDrift(ctx, client, hostState.ManagedFiles)
 				if err != nil {
 					fmt.Printf("%s: drift check failed - %v\n", host.Name, err)
+					failedHosts++
 					continue
-				}
-
-				// Filter results if specific files requested
-				if len(filesOnly) > 0 {
-					filtered := make([]state.DriftResult, 0)
-					fileSet := make(map[string]bool)
-					for _, f := range filesOnly {
-						fileSet[f] = true
-					}
-					for _, r := range results {
-						if fileSet[r.Path] {
-							filtered = append(filtered, r)
-						}
-					}
-					results = filtered
 				}
 
 				// Fix drift
 				fixed := 0
 				skipped := 0
+				failed := 0
+				var unresolved []string // drift that stays on the host
 				for _, r := range results {
 					if !r.HasDrift() {
+						continue
+					}
+
+					// --files limits the repairs, not the saved drift state
+					if len(filesOnly) > 0 && !slices.Contains(filesOnly, r.Path) {
+						unresolved = append(unresolved, r.Path)
 						continue
 					}
 
@@ -3114,19 +3195,23 @@ a full re-apply is recommended as file contents come from the Nix store.`,
 					if r.Status == state.DriftStatusContentChanged {
 						fmt.Printf("%s: %s - content changed, run 'nixfleet apply' to restore\n", host.Name, r.Path)
 						skipped++
+						unresolved = append(unresolved, r.Path)
 						continue
 					}
 
 					if r.Status == state.DriftStatusMissing {
 						fmt.Printf("%s: %s - file missing, run 'nixfleet apply' to restore\n", host.Name, r.Path)
 						skipped++
+						unresolved = append(unresolved, r.Path)
 						continue
 					}
 
 					// Fix permissions
 					if r.Status == state.DriftStatusPermissionsChanged {
 						if err := stateMgr.FixDrift(ctx, client, r, nil); err != nil {
-							fmt.Printf("%s: failed to fix %s - %v\n", host.Name, r.Path, err)
+							fmt.Printf("%s: failed to fix %s - %v\n", host.Name, ssh.CleanText(r.Path), err)
+							failed++
+							unresolved = append(unresolved, r.Path)
 							continue
 						}
 						fmt.Printf("%s: fixed permissions on %s\n", host.Name, r.Path)
@@ -3138,20 +3223,18 @@ a full re-apply is recommended as file contents come from the Nix store.`,
 					continue
 				}
 
-				if fixed > 0 || skipped > 0 {
+				if failed > 0 {
+					failedHosts++
+					fmt.Printf("%s: %d fixed, %d require re-apply, %d failed\n", host.Name, fixed, skipped, failed)
+				} else if fixed > 0 || skipped > 0 {
 					fmt.Printf("%s: %d fixed, %d require re-apply\n", host.Name, fixed, skipped)
 				} else {
 					fmt.Printf("%s: no drift to fix\n", host.Name)
 				}
 
 				// Update state
-				hostState.DriftDetected = skipped > 0
-				hostState.DriftFiles = nil
-				for _, r := range results {
-					if r.Status == state.DriftStatusContentChanged || r.Status == state.DriftStatusMissing {
-						hostState.DriftFiles = append(hostState.DriftFiles, r.Path)
-					}
-				}
+				hostState.DriftDetected = len(unresolved) > 0
+				hostState.DriftFiles = unresolved
 				hostState.LastDriftCheck = time.Now()
 				if err := stateMgr.WriteState(ctx, client, hostState); err != nil {
 					fmt.Printf("  warning: failed to save state - %v\n", err)
@@ -3160,6 +3243,9 @@ a full re-apply is recommended as file contents come from the Nix store.`,
 				fmt.Println()
 			}
 
+			if failedHosts > 0 {
+				return fmt.Errorf("%d host(s) failed drift fix", failedHosts)
+			}
 			return nil
 		},
 	}
@@ -3190,16 +3276,19 @@ func driftStatusCmd() *cobra.Command {
 			fmt.Printf("%-20s %-10s %-15s %s\n", "HOST", "DRIFT", "LAST CHECK", "FILES")
 			fmt.Printf("%-20s %-10s %-15s %s\n", "----", "-----", "----------", "-----")
 
+			failed := 0
 			for _, host := range hosts {
 				client, err := pool.GetWithUser(ctx, host.Addr, host.SSHPort, host.SSHUser)
 				if err != nil {
 					fmt.Printf("%-20s %-10s %-15s %s\n", host.Name, "error", "-", err.Error())
+					failed++
 					continue
 				}
 
 				hostState, err := stateMgr.ReadState(ctx, client)
 				if err != nil {
 					fmt.Printf("%-20s %-10s %-15s %s\n", host.Name, "error", "-", err.Error())
+					failed++
 					continue
 				}
 
@@ -3224,6 +3313,9 @@ func driftStatusCmd() *cobra.Command {
 				fmt.Printf("%-20s %-10s %-15s %s\n", host.Name, driftStr, lastCheck, filesStr)
 			}
 
+			if failed > 0 {
+				return fmt.Errorf("%d host(s) failed drift status", failed)
+			}
 			return nil
 		},
 	}
@@ -3426,6 +3518,14 @@ With home-manager:
 				return fmt.Errorf("--repo is required")
 			}
 
+			defaults := pullmode.DefaultConfig()
+			if interval == "" {
+				interval = defaults.Interval
+			}
+			if err := pullmode.ValidateInterval(interval); err != nil {
+				return err
+			}
+
 			_, hosts, err := loadInventoryAndHosts(ctx)
 			if err != nil {
 				return err
@@ -3435,7 +3535,6 @@ With home-manager:
 				return fmt.Errorf("no hosts selected")
 			}
 
-			defaults := pullmode.DefaultConfig()
 			config := pullmode.Config{
 				RepoURL:             repoURL,
 				Branch:              branch,
@@ -3461,10 +3560,6 @@ With home-manager:
 			if config.AgeKeyPath == "" {
 				config.AgeKeyPath = defaults.AgeKeyPath
 			}
-			if config.Interval == "" {
-				config.Interval = defaults.Interval
-			}
-
 			// Configure home-manager if user is specified
 			if hmUser != "" {
 				config.HomeManager = &pullmode.HomeManagerConfig{
@@ -3642,18 +3737,21 @@ func pullModeStatusCmd() *cobra.Command {
 
 			fmt.Printf("Pull mode status for %d host(s):\n\n", len(hosts))
 
+			failed := 0
 			for _, host := range hosts {
 				fmt.Printf("%s:\n", host.Name)
 
 				client, err := pool.GetWithUser(ctx, host.Addr, host.SSHPort, host.SSHUser)
 				if err != nil {
 					fmt.Printf("  Connection failed: %v\n\n", err)
+					failed++
 					continue
 				}
 
 				status, err := installer.Status(ctx, client)
 				if err != nil {
 					fmt.Printf("  Status check failed: %v\n\n", err)
+					failed++
 					continue
 				}
 
@@ -3674,6 +3772,9 @@ func pullModeStatusCmd() *cobra.Command {
 				fmt.Println()
 			}
 
+			if failed > 0 {
+				return fmt.Errorf("%d host(s) failed pull mode status", failed)
+			}
 			return nil
 		},
 	}
@@ -3794,6 +3895,14 @@ Example:
 		RunE: func(cmd *cobra.Command, args []string) error {
 			ctx := cmd.Context()
 
+			defaults := pullmode.DefaultConfig()
+			if interval == "" {
+				interval = defaults.Interval
+			}
+			if err := pullmode.ValidateInterval(interval); err != nil {
+				return err
+			}
+
 			_, hosts, err := loadInventoryAndHosts(ctx)
 			if err != nil {
 				return err
@@ -3907,7 +4016,6 @@ Example:
 						return fmt.Errorf("SSH connection failed: %w", err)
 					}
 
-					defaults := pullmode.DefaultConfig()
 					pmConfig := pullmode.Config{
 						RepoURL:     repoURL,
 						Branch:      branch,
@@ -3921,10 +4029,6 @@ Example:
 					if pmConfig.Branch == "" {
 						pmConfig.Branch = defaults.Branch
 					}
-					if pmConfig.Interval == "" {
-						pmConfig.Interval = defaults.Interval
-					}
-
 					installer := pullmode.NewInstaller()
 					if err := installer.Install(ctx, client, pmConfig); err != nil {
 						return fmt.Errorf("pull mode installation failed: %w", err)
@@ -4569,7 +4673,7 @@ Shows:
 				// List all named certs for this host
 				certNames, err := store.ListHostNamedCerts(hostname)
 				if err != nil {
-					fmt.Printf("%-25s %-12s %-10s %-12s %s\n", hostname, "ERROR", "-", "error", err.Error())
+					fmt.Printf("%-25q %-12s %-10s %-12s %s\n", hostname, "ERROR", "-", "error", err.Error())
 					continue
 				}
 
@@ -4577,7 +4681,7 @@ Shows:
 					info, err := store.GetNamedCertInfo(hostname, certName)
 					if err != nil {
 						label := fmt.Sprintf("%s/%s", hostname, certName)
-						fmt.Printf("%-25s %-12s %-10s %-12s %s\n", label, "ERROR", "-", "error", err.Error())
+						fmt.Printf("%-25q %-12s %-10s %-12s %s\n", label, "ERROR", "-", "error", err.Error())
 						continue
 					}
 
@@ -4592,6 +4696,14 @@ Shows:
 						statusIcon = "✗ expired"
 					}
 
+					for i, san := range info.SANs {
+						for _, r := range san {
+							if !unicode.IsPrint(r) {
+								info.SANs[i] = fmt.Sprintf("%q", san)
+								break
+							}
+						}
+					}
 					sansStr := strings.Join(info.SANs, ", ")
 					if len(sansStr) > 25 {
 						sansStr = sansStr[:22] + "..."
@@ -4848,7 +4960,8 @@ Examples:
 				}
 
 				// Create PKI directory
-				mkdirCmd := fmt.Sprintf("sudo mkdir -p %s && sudo chmod 755 %s", destDir, destDir)
+				dir := ssh.ShellQuote(destDir)
+				mkdirCmd := fmt.Sprintf("sudo mkdir -p -- %s && sudo chmod -- 755 %s", dir, dir)
 				mkdirResult, err := client.Exec(ctx, mkdirCmd)
 				if err == nil && mkdirResult.ExitCode != 0 {
 					err = fmt.Errorf("remote exit status %d", mkdirResult.ExitCode)
@@ -4873,7 +4986,7 @@ Examples:
 					updateCmd := ""
 					switch inventory.NormalizeBase(host.Base) {
 					case "ubuntu":
-						updateCmd = fmt.Sprintf("sudo cp %s /usr/local/share/ca-certificates/nixfleet-ca.crt && sudo update-ca-certificates", caCertDest)
+						updateCmd = fmt.Sprintf("sudo cp -- %s /usr/local/share/ca-certificates/nixfleet-ca.crt && sudo update-ca-certificates", ssh.ShellQuote(caCertDest))
 					case "nixos", "darwin":
 						// NixOS/darwin handle this differently via configuration
 						updateCmd = ""
@@ -5677,6 +5790,15 @@ Examples:
 // k0s Commands - Kubernetes cluster management
 // =============================================================================
 
+// remoteErr describes a failed remote command. err is nil when the command
+// ran and only its exit status is nonzero.
+func remoteErr(result *ssh.ExecResult, err error) error {
+	if err != nil {
+		return err
+	}
+	return fmt.Errorf("exit status %d: %s", result.ExitCode, strings.TrimSpace(result.Stderr))
+}
+
 func k0sCmd() *cobra.Command {
 	cmd := &cobra.Command{
 		Use:   "k0s",
@@ -5771,7 +5893,7 @@ Examples:
 			if result.ExitCode != 0 {
 				errMsg := strings.TrimSpace(result.Stderr)
 				if errMsg == "" {
-					errMsg = strings.TrimSpace(result.Stdout)
+					errMsg = strings.TrimSpace(ssh.CleanText(result.Stdout))
 				}
 				return fmt.Errorf("fetching kubeconfig: %s", errMsg)
 			}
@@ -5910,7 +6032,7 @@ Example:
 				// Get SSH host key
 				result, err := client.Exec(ctx, "cat /etc/ssh/ssh_host_ed25519_key.pub")
 				if err != nil || result.ExitCode != 0 {
-					fmt.Printf("  Warning: Cannot get SSH key from %s: %v\n", h.Name, err)
+					fmt.Printf("  Warning: Cannot get SSH key from %s: %v\n", h.Name, remoteErr(result, err))
 					continue
 				}
 
@@ -5950,7 +6072,7 @@ Example:
 				installCmd := "curl -sSLf https://get.k0s.sh | sudo sh"
 				installResult, err := client.Exec(ctx, installCmd)
 				if err != nil || installResult.ExitCode != 0 {
-					return fmt.Errorf("installing k0s: %w", err)
+					return fmt.Errorf("installing k0s: %w", remoteErr(installResult, err))
 				}
 			}
 
@@ -5958,7 +6080,7 @@ Example:
 			fmt.Println("Getting host IP address...")
 			ipResult, err := client.Exec(ctx, "ip -4 addr show | grep 'inet ' | grep -v '127.0.0.1' | head -1 | awk '{print $2}' | cut -d/ -f1")
 			if err != nil || ipResult.ExitCode != 0 || strings.TrimSpace(ipResult.Stdout) == "" {
-				return fmt.Errorf("failed to get host IP address: %v", err)
+				return fmt.Errorf("failed to get host IP address: %w", remoteErr(ipResult, err))
 			}
 			hostIP := strings.TrimSpace(ipResult.Stdout)
 			fmt.Printf("  Host IP: %s\n", hostIP)
@@ -6028,7 +6150,7 @@ spec:
 				if initResult.ExitCode != 0 {
 					errMsg := strings.TrimSpace(initResult.Stderr)
 					if errMsg == "" {
-						errMsg = strings.TrimSpace(initResult.Stdout)
+						errMsg = strings.TrimSpace(ssh.CleanText(initResult.Stdout))
 					}
 					return fmt.Errorf("bootstrapping k0s: %s", errMsg)
 				}
@@ -6062,7 +6184,7 @@ spec:
 			fmt.Println("\nGenerating join tokens...")
 
 			// Generate worker token
-			workerTokenCmd := fmt.Sprintf("sudo k0s token create --role=worker --expiry=%s", tokenExpiry)
+			workerTokenCmd := fmt.Sprintf("sudo k0s token create --role=worker --expiry=%s", ssh.ShellQuote(tokenExpiry))
 			workerTokenResult, err := client.Exec(ctx, workerTokenCmd)
 			if err != nil {
 				return fmt.Errorf("generating worker token: %w", err)
@@ -6073,7 +6195,7 @@ spec:
 			workerToken := strings.TrimSpace(workerTokenResult.Stdout)
 
 			// Generate controller token
-			controllerTokenCmd := fmt.Sprintf("sudo k0s token create --role=controller --expiry=%s", tokenExpiry)
+			controllerTokenCmd := fmt.Sprintf("sudo k0s token create --role=controller --expiry=%s", ssh.ShellQuote(tokenExpiry))
 			controllerTokenResult, err := client.Exec(ctx, controllerTokenCmd)
 			if err != nil {
 				return fmt.Errorf("generating controller token: %w", err)
@@ -6283,16 +6405,26 @@ Examples:
 			fmt.Println("k0s Cluster Status")
 			fmt.Println(strings.Repeat("=", 60))
 
+			failed := 0
 			for _, host := range hosts {
 				client, err := pool.GetWithUser(ctx, host.Addr, host.SSHPort, host.SSHUser)
 				if err != nil {
 					fmt.Printf("\n%s: Connection failed: %v\n", host.Name, err)
+					failed++
 					continue
 				}
 
 				// Check if k0s is running
 				statusResult, err := client.Exec(ctx, "sudo k0s status 2>/dev/null || echo 'not running'")
-				if err != nil || strings.Contains(statusResult.Stdout, "not running") {
+				if err == nil && statusResult.ExitCode != 0 {
+					err = fmt.Errorf("exit status %d", statusResult.ExitCode)
+				}
+				if err != nil {
+					fmt.Printf("\n%s: k0s status failed: %v\n", host.Name, err)
+					failed++
+					continue
+				}
+				if strings.Contains(statusResult.Stdout, "not running") {
 					fmt.Printf("\n%s: k0s not running\n", host.Name)
 					continue
 				}
@@ -6362,6 +6494,9 @@ Examples:
 				}
 			}
 
+			if failed > 0 {
+				return fmt.Errorf("%d host(s) failed k0s status", failed)
+			}
 			return nil
 		},
 	}
@@ -6421,7 +6556,7 @@ Example:
 
 				sshKeyResult, err := client.Exec(ctx, "cat /etc/ssh/ssh_host_ed25519_key.pub")
 				if err != nil || sshKeyResult.ExitCode != 0 {
-					return fmt.Errorf("getting SSH key: %w", err)
+					return fmt.Errorf("getting SSH key: %w", remoteErr(sshKeyResult, err))
 				}
 				sshKey := sshKeyResult.Stdout
 
@@ -6527,10 +6662,10 @@ Use this to rotate tokens or generate tokens with different expiry.`,
 				return fmt.Errorf("connecting to %s: %w", host.Name, err)
 			}
 
-			tokenCmd := fmt.Sprintf("sudo k0s token create --role=%s --expiry=%s", role, expiry)
+			tokenCmd := fmt.Sprintf("sudo k0s token create --role=%s --expiry=%s", ssh.ShellQuote(role), ssh.ShellQuote(expiry))
 			tokenResult, err := client.Exec(ctx, tokenCmd)
 			if err != nil || tokenResult.ExitCode != 0 {
-				return fmt.Errorf("generating token: %w", err)
+				return fmt.Errorf("generating token: %w", remoteErr(tokenResult, err))
 			}
 			token := strings.TrimSpace(tokenResult.Stdout)
 
@@ -6670,8 +6805,8 @@ Examples:
 			fmt.Printf("Deploying Fleet CA secret to %s...\n", hostName)
 
 			// Apply the secret via k0s kubectl
-			applyCmd := fmt.Sprintf("echo '%s' | sudo k0s kubectl apply -f -", string(secretJSON))
-			result, err := client.Exec(ctx, applyCmd)
+			// stdin, not argv: the secret holds the CA private key.
+			result, err := client.ExecStdin(ctx, "sudo k0s kubectl apply -f -", secretJSON)
 			if err != nil {
 				return fmt.Errorf("applying secret: %w", err)
 			}
@@ -6686,8 +6821,9 @@ Examples:
 				fmt.Printf("Verifying ClusterIssuer %s...\n", issuerName)
 
 				// Wait for issuer to be ready (up to 30 seconds)
+				issuer := ssh.ShellQuote(issuerName)
 				for i := 0; i < 15; i++ {
-					checkCmd := fmt.Sprintf("sudo k0s kubectl get clusterissuer %s -o jsonpath='{.status.conditions[?(@.type==\"Ready\")].status}'", issuerName)
+					checkCmd := fmt.Sprintf("sudo k0s kubectl get clusterissuer -o jsonpath='{.status.conditions[?(@.type==\"Ready\")].status}' -- %s", issuer)
 					result, err := client.Exec(ctx, checkCmd)
 					if err == nil && result.ExitCode == 0 {
 						status := strings.Trim(result.Stdout, "'")
@@ -6701,10 +6837,10 @@ Examples:
 
 				// Get more details on failure. Exec returns a nil result with its
 				// error, so the detail is best effort.
-				describeCmd := fmt.Sprintf("sudo k0s kubectl describe clusterissuer %s", issuerName)
+				describeCmd := fmt.Sprintf("sudo k0s kubectl describe clusterissuer -- %s", issuer)
 				detail := ""
 				if result, err := client.Exec(ctx, describeCmd); err == nil && result != nil {
-					detail = result.Stdout
+					detail = ssh.CleanText(result.Stdout)
 				}
 				return fmt.Errorf("ClusterIssuer not ready after 30s:\n%s", detail)
 			}

@@ -90,7 +90,7 @@ func fakeHost(t *testing.T, fail ...string) (string, func() []string) {
 	var commands []string
 	serve := func(conn net.Conn) {
 		defer conn.Close()
-		_, channels, requests, err := ssh.NewServerConn(conn, config)
+		server, channels, requests, err := ssh.NewServerConn(conn, config)
 		if err != nil {
 			return
 		}
@@ -113,9 +113,28 @@ func fakeHost(t *testing.T, fail ...string) (string, func() []string) {
 					mu.Unlock()
 					_ = req.Reply(true, nil)
 					_, _ = io.Copy(io.Discard, channel) // the client must finish its stdin
-					_, _ = io.WriteString(channel, fakeReply(command))
+					reply := fakeReply(command)
+					replies := fakeReplies
+					if server.User() == "sick" {
+						replies = slices.Concat(sickReplies, fakeReplies)
+					}
+					for _, r := range replies {
+						if strings.Contains(command, r[0]) {
+							reply = r[1]
+							break
+						}
+					}
+					if reply == dropReply {
+						return
+					}
+					stderr, failed := strings.CutPrefix(reply, failReply)
+					if failed {
+						reply = ""
+						_, _ = io.WriteString(channel.Stderr(), stderr)
+					}
+					_, _ = io.WriteString(channel, reply)
 					var status uint32
-					if slices.ContainsFunc(fail, func(part string) bool { return strings.Contains(command, part) }) {
+					if failed || slices.ContainsFunc(fail, func(part string) bool { return strings.Contains(command, part) }) {
 						status = 1
 					}
 					_, _ = channel.SendRequest("exit-status", false, binary.BigEndian.AppendUint32(nil, status))
@@ -165,6 +184,16 @@ func fakeHost(t *testing.T, fail ...string) (string, func() []string) {
 	}
 }
 
+// dropReply closes the channel with no exit status: a transport failure.
+const dropReply = "\x00drop"
+
+// failReply prints nothing on stdout and exits 1. Text after it goes to stderr.
+const failReply = "\x00fail"
+
+// fakeReplies holds {command part, reply} pairs that replace fakeReply.
+// sickReplies holds pairs for the SSH user "sick" only. They come first.
+var fakeReplies, sickReplies [][2]string
+
 // fakeReply answers as an Ubuntu 24.04 host that has one missing managed file.
 func fakeReply(command string) string {
 	switch {
@@ -176,6 +205,10 @@ func fakeReply(command string) string {
 		return "24.04|noble\n"
 	case strings.HasPrefix(command, "df "):
 		return "100000\n"
+	case strings.Contains(command, "get clusterissuer") && !strings.Contains(command, "issuer.invalid"):
+		return "True" // a newline makes k0s certmanager wait 30 s and fail
+	case strings.Contains(command, "ip -4 addr show"):
+		return "10.0.0.1\n"
 	case strings.Contains(command, "state.json"):
 		return `{"managed_files":{"/etc/x":{"path":"/etc/x","hash":"0123456789abcdef0123"}}}`
 	}
@@ -629,4 +662,17 @@ func TestKairosOSUpdateExitErrorsAndRollbackSynthesis(t *testing.T) {
 			t.Fatalf("must not invoke kairos-agent upgrade without digest: %v", recorded)
 		}
 	})
+}
+
+func TestRunFailsWhenTheRemoteCommandFails(t *testing.T) {
+	// rootCmd() resets the global flags that a run leaves set.
+	t.Cleanup(func() { rootCmd() })
+	inventory, _ := fakeHost(t, "boom")
+	if out, err := runCLI(t, "-i", inventory, "run", "true"); err != nil {
+		t.Errorf("run of a good command: %v\n%s", err, out)
+	}
+	out, err := runCLI(t, "-i", inventory, "run", "boom")
+	if err == nil {
+		t.Errorf("run of a failed command: want an error\n%s", out)
+	}
 }

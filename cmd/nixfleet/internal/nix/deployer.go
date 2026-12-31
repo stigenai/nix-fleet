@@ -93,7 +93,7 @@ func (d *Deployer) CopyToHost(ctx context.Context, closure *HostClosure, host *i
 	cmd.Stderr = &stderr
 
 	if err := cmd.Run(); err != nil {
-		return fmt.Errorf("nix copy failed: %w\nstderr: %s", err, stderr.String())
+		return fmt.Errorf("nix copy failed: %w\nstderr: %s", err, ssh.CleanText(stderr.String()))
 	}
 
 	return nil
@@ -292,7 +292,7 @@ func (d *Deployer) RefreshStateAfterRollback(ctx context.Context, client *ssh.Cl
 
 	hash := parseNarHash([]byte(result.Stdout), storePath)
 	if hash == "" {
-		return fmt.Errorf("no narHash for %s", storePath)
+		return fmt.Errorf("no narHash for %s", ssh.CleanText(storePath))
 	}
 
 	manager := state.NewManager()
@@ -443,7 +443,7 @@ func (d *Deployer) RebootHost(ctx context.Context, client *ssh.Client) error {
 	// Schedule reboot in 1 second to allow SSH to close cleanly
 	result, err := client.ExecSudo(ctx, ssh.RebootCommand(0, "NixFleet reboot"))
 	if err == nil && result.ExitCode != 0 {
-		return fmt.Errorf("reboot not scheduled: %s", strings.TrimSpace(result.Stdout+result.Stderr))
+		return fmt.Errorf("reboot not scheduled: %s", strings.TrimSpace(ssh.CleanText(result.Stdout+result.Stderr)))
 	}
 	return err
 }

@@ -74,6 +74,17 @@ type Execer interface {
 	ExecSudo(ctx context.Context, cmd string) (*ssh.ExecResult, error)
 }
 
+var codenameRe = regexp.MustCompile(`^[a-z]+$`)
+
+// ValidateCodename refuses a release codename that is not lowercase letters.
+// The EOL path puts codenames in a sed program, where shell quotes do not help.
+func ValidateCodename(s string) error {
+	if !codenameRe.MatchString(s) {
+		return fmt.Errorf("invalid release codename %q: use lowercase letters only", s)
+	}
+	return nil
+}
+
 // CheckReleaseInfo gathers the host's release + upgrade availability. Read-only.
 func (u *Updater) CheckReleaseInfo(ctx context.Context, client Execer) (*ReleaseInfo, error) {
 	info := &ReleaseInfo{}
@@ -198,6 +209,11 @@ func (u *Updater) StartReleaseUpgrade(ctx context.Context, client Execer, info *
 		}
 		if info.Codename == "" {
 			return fmt.Errorf("could not determine current codename for EOL sources rewrite")
+		}
+		for _, name := range []string{info.Codename, cfg.NextCodename} {
+			if err := ValidateCodename(name); err != nil {
+				return err
+			}
 		}
 		// Rewrite every occurrence of the current codename to the next across the
 		// apt source definitions (handles both classic .list and deb822 .sources),

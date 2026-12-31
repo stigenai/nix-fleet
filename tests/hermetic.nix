@@ -122,7 +122,7 @@ let
       "internal/hostlock"
       "internal/inventory"
       "internal/ssh"
-    ] [ ] [ ] 900;
+    ] [ ] [ pkgs.gitMinimal pkgs.openssl ] 900;
 
     reboot = goTest "reboot" "internal/reboot" [
       "internal/hostlock"
