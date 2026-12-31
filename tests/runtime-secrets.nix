@@ -100,6 +100,7 @@ let
     "runtime webhook signs with the file, without an argv key" =
       lib.hasInfix "webhook-signature --secret-file /run/private/webhook" pullScript
       && !(lib.hasInfix "WEBHOOK_SECRET=" pullScript)
+      && !(lib.hasInfix "webhook_signature" pullScript)
       && !(lib.hasInfix "-hmac" pullScript);
     "inline webhook signs without an argv key" =
       lib.hasInfix (builtins.readFile ../cmd/nixfleet/internal/pullmode/webhook-sign.sh) inlinePullScript
