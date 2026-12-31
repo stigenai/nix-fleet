@@ -85,6 +85,14 @@ glm = cases["glm"]["glm53-flash.service"]
 check("glm start", list(commands(glm, "ExecStart")), [[directory + "/start.sh"]])
 check("glm stop", list(commands(glm, "ExecStop")), [[directory + "/stop.sh"]])
 
+# Directives that take the whole line: only specifiers need an escape.
+escaped = directory.replace("%", "%%")
+for name, units in [("dsv4", cases["dsv4"]), ("glm", cases["glm"])]:
+    for unit, text in units.items():
+        check(f"{name} {unit} directory", "WorkingDirectory=" + escaped in text.splitlines(), True)
+check("dsv4 condition", f"ConditionPathExists={escaped}/start-deepseek-v4-flash-dspark.sh" in dsv4.splitlines(), True)
+check("glm condition", f"ConditionPathExists={escaped}/start.sh" in glm.splitlines(), True)
+
 # The DeepSeek recipe directory is below the home directory of the user.
 home = "/home/" + directory
 tp2 = cases["tp2"]["dsv41-tp2.service"]
