@@ -20,8 +20,9 @@
 }:
 let
   cfg = config.nixfleet.k0s.worker;
-  systemdExecArg =
-    (import "${pkgs.path}/nixos/lib/utils.nix" { inherit lib config pkgs; }).escapeSystemdExecArg;
+  inherit (import ./systemd-escape.nix { inherit config lib pkgs; })
+    execArg
+    ;
   kubeletExtraArgs = lib.concatStringsSep " " (
     [
       "--system-reserved=memory=${cfg.systemReservedMemory}"
@@ -109,7 +110,7 @@ in
         [Service]
         StartLimitInterval=5
         StartLimitBurst=10
-        ExecStart=/usr/local/bin/k0s worker ${systemdExecArg "--kubelet-extra-args=${kubeletExtraArgs}"} ${systemdExecArg "--token-file=${cfg.tokenPath}"}
+        ExecStart=/usr/local/bin/k0s worker ${execArg "--kubelet-extra-args=${kubeletExtraArgs}"} ${execArg "--token-file=${cfg.tokenPath}"}
         RestartSec=10
         Delegate=yes
         KillMode=process

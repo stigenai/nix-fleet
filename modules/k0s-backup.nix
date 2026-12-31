@@ -16,6 +16,7 @@
 }:
 let
   cfg = config.nixfleet.k0sBackup;
+  inherit (import ./systemd-escape.nix { inherit config lib pkgs; }) quoted;
 in
 {
   options.nixfleet.k0sBackup = {
@@ -63,7 +64,7 @@ in
 
         [Service]
         Type=oneshot
-        Environment=${builtins.toJSON "NFS=${lib.replaceStrings [ "%" ] [ "%%" ] cfg.nfs}"}
+        Environment=${quoted "NFS=${cfg.nfs}"}
         Environment="RECIPIENTS=${lib.concatStringsSep " " cfg.recipients}"
         Environment=KEEP=${toString cfg.keep}
         Environment=MNT=/run/nixfleet-k0s-backup

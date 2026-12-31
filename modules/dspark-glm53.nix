@@ -28,8 +28,32 @@
 
 let
   cfg = config.nixfleet.modules.dsparkGlm53;
+  inherit (import ./systemd-escape.nix { inherit config lib pkgs; })
+    execArg
+    specifiers
+    quoted
+    noControl
+    ;
 
   isHead = cfg.nodeRank == 0;
+
+  # The values go to the shell as quoted words. The script stays fixed.
+  recipeScript =
+    let
+      url = lib.escapeShellArg cfg.recipeUrl;
+      rev = lib.escapeShellArg cfg.recipeRev;
+    in
+    lib.concatStringsSep " " [
+      "set -eu;"
+      "git rev-parse --git-dir >/dev/null 2>&1 || git init -q;"
+      "git remote get-url origin >/dev/null 2>&1 || git remote add origin ${url};"
+      "git remote set-url origin ${url};"
+      ''if [ "$(git rev-parse HEAD 2>/dev/null || true)" != ${rev} ]; then''
+      "git fetch -q --depth 50 origin;"
+      "git checkout -q --detach ${rev};"
+      "fi;"
+      ''test "$(git rev-parse HEAD)" = ${rev}''
+    ];
 
   allSettings = cfg.settings // {
     IMAGE = cfg.image;
@@ -44,8 +68,9 @@ let
   # Derived from the settings rather than written out, so the weights gate below
   # cannot drift from the checkpoint actually being served. The Hub's on-disk
   # layout turns "org/name" into "models--org--name".
-  modelCacheName = "models--" + builtins.replaceStrings [ "/" ] [ "--" ] cfg.settings.MODEL;
-  weightsPath = "${hfCache}/hub/${modelCacheName}/snapshots/${cfg.settings.MODEL_REVISION}";
+  setting = name: noControl "nixfleet.modules.dsparkGlm53.settings.${name}" cfg.settings.${name};
+  modelCacheName = "models--" + builtins.replaceStrings [ "/" ] [ "--" ] (setting "MODEL");
+  weightsPath = "${hfCache}/hub/${modelCacheName}/snapshots/${setting "MODEL_REVISION"}";
 
   startScript = "${cfg.recipeDir}/start.sh";
   stopScript = "${cfg.recipeDir}/stop.sh";
@@ -81,13 +106,13 @@ in
     };
 
     recipeUrl = lib.mkOption {
-      type = lib.types.str;
+      type = lib.types.strMatching "[^[:cntrl:]]*";
       default = "https://github.com/MiaAI-Lab/GLM-5.3-Flash-EXL3-2x-DGX-Sparks";
       description = "Upstream recipe repository.";
     };
 
     recipeRev = lib.mkOption {
-      type = lib.types.str;
+      type = lib.types.strMatching "[^[:cntrl:]]*";
       default = "eb0469fbb2b49fd7c025f594a3339a121e58f7a9";
       description = ''
         Recipe commit to check out. Pinned to a full SHA rather than a branch:
@@ -99,7 +124,7 @@ in
     };
 
     recipeDir = lib.mkOption {
-      type = lib.types.str;
+      type = lib.types.strMatching "[^[:cntrl:]]*";
       default = "/opt/glm53";
       description = ''
         Checkout location, and where start.sh sources its env file from. Must be
@@ -112,7 +137,7 @@ in
     };
 
     user = lib.mkOption {
-      type = lib.types.str;
+      type = lib.types.strMatching "[^[:cntrl:]]*";
       default = "deploy";
       description = ''
         User that owns the checkout and runs the stack. Needs docker group
@@ -159,25 +184,16 @@ in
         enabled = true;
         text = ''
           [Unit]
-          Description=Materialize the GLM-5.3-Flash EXL3 recipe at ${cfg.recipeRev}
+          Description=Materialize the GLM-5.3-Flash EXL3 recipe at ${specifiers cfg.recipeRev}
           After=network-online.target
           Wants=network-online.target
 
           [Service]
           Type=oneshot
           RemainAfterExit=yes
-          User=${cfg.user}
-          WorkingDirectory=${cfg.recipeDir}
-          ExecStart=/bin/bash -c '\
-            set -eu; \
-            git rev-parse --git-dir >/dev/null 2>&1 || git init -q; \
-            git remote get-url origin >/dev/null 2>&1 || git remote add origin ${cfg.recipeUrl}; \
-            git remote set-url origin ${cfg.recipeUrl}; \
-            if [ "$(git rev-parse HEAD 2>/dev/null || true)" != "${cfg.recipeRev}" ]; then \
-              git fetch -q --depth 50 origin; \
-              git checkout -q --detach ${cfg.recipeRev}; \
-            fi; \
-            test "$(git rev-parse HEAD)" = "${cfg.recipeRev}"'
+          User=${specifiers cfg.user}
+          WorkingDirectory=${specifiers cfg.recipeDir}
+          ExecStart=/bin/bash -c ${execArg recipeScript}
 
           [Install]
           WantedBy=multi-user.target
@@ -199,19 +215,19 @@ in
           After=docker.service network-online.target glm53-recipe.service
           Requires=docker.service
           Wants=network-online.target glm53-recipe.service
-          ConditionPathExists=${startScript}
+          ConditionPathExists=${specifiers startScript}
           # The weights gate. 164 GiB has to be on disk before this can serve,
           # and the download is deliberately NOT part of activation — it is an
           # hours-long network fetch that has no business blocking a deploy.
           # Until the pinned snapshot exists systemd skips this unit and says so,
           # which is a clean "not yet" rather than a failed activation.
-          ConditionPathExists=${weightsPath}
+          ConditionPathExists=${specifiers weightsPath}
 
           [Service]
           Type=oneshot
           RemainAfterExit=yes
-          User=${cfg.user}
-          WorkingDirectory=${cfg.recipeDir}
+          User=${specifiers cfg.user}
+          WorkingDirectory=${specifiers cfg.recipeDir}
           # Mutual exclusion with DeepSeek-V4-Flash: ~80 GiB of the 121 GiB per
           # node each, so they cannot both be resident.
           #
@@ -258,14 +274,14 @@ in
           ExecStartPre=+/bin/sh -c 'sync; echo 3 > /proc/sys/vm/drop_caches'
           # systemd does not derive HOME from User=, and the recipe resolves the
           # HF cache and the worker's SSH identity out of $HOME.
-          Environment=HOME=/home/${cfg.user}
+          Environment=${quoted "HOME=/home/${cfg.user}"}
           # Points the recipe's hf-CLI probe at the venv we provision rather than
           # letting it fall through to a PATH lookup that does not exist on a
           # stock DGX OS image. /opt/hf-cli/venv/bin/hf is one of the paths
           # resolve_hf_bin() already searches, so this is belt and braces.
           Environment=HF_BIN=/opt/hf-cli/venv/bin/hf
-          ExecStart=${startScript}
-          ExecStop=${stopScript}
+          ExecStart=${execArg startScript}
+          ExecStop=${execArg stopScript}
           # Cold start has to rsync 164 GiB to the worker over the CX7 link and
           # then load a 320B MoE on both ranks. The recipe's own health poll
           # allows 3600s for the load alone.

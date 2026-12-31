@@ -12,11 +12,18 @@
 {
   config,
   lib,
+  pkgs,
   ...
 }:
 
 let
   cfg = config.nixfleet.modules.deepseekV41;
+  inherit (import ./systemd-escape.nix { inherit config lib pkgs; })
+    execArg
+    specifiers
+    quoted
+    noControl
+    ;
   home = "/home/${cfg.user}";
   isTp4 = cfg.variant == "tp4";
   unit = "dsv41-${cfg.variant}.service";
@@ -168,7 +175,9 @@ let
     text = builtins.readFile path;
   };
 
-  lanPrefix = lib.concatStringsSep "." (lib.take 3 (lib.splitString "." config.nixfleet.host.addr));
+  lanPrefix = lib.concatStringsSep "." (
+    lib.take 3 (lib.splitString "." (noControl "nixfleet.host.addr" config.nixfleet.host.addr))
+  );
 
   tp4Unit = ''
     [Unit]
@@ -176,19 +185,19 @@ let
     After=network-online.target gpu-clock-lock.service dsv41-recipe.service
     Wants=network-online.target gpu-clock-lock.service dsv41-recipe.service
     # Skip the start until dsv41-install made the rank 0 weights.
-    ConditionPathExists=${home}/dsgb10/weights/ds41f-1214/rank0.manifest
+    ConditionPathExists=${specifiers home}/dsgb10/weights/ds41f-1214/rank0.manifest
     # TP=4 needs all four Sparks. Try again until the last one is back.
     StartLimitIntervalSec=0
 
     [Service]
     Type=exec
-    User=${cfg.user}
-    Group=${cfg.user}
-    WorkingDirectory=${recipe.dir}
-    Environment=HOME=${home}
-    Environment=PATH=/usr/lib/rust-1.97/bin:${home}/.local/bin:/usr/local/cuda/bin:/usr/local/bin:/usr/bin:/bin
+    User=${specifiers cfg.user}
+    Group=${specifiers cfg.user}
+    WorkingDirectory=${specifiers recipe.dir}
+    Environment=${quoted "HOME=${home}"}
+    Environment=${quoted "PATH=/usr/lib/rust-1.97/bin:${home}/.local/bin:/usr/local/cuda/bin:/usr/local/bin:/usr/bin:/bin"}
     Environment=AUTO_DOWNLOAD=0
-    Environment=RECIPE=${recipe.dir}
+    Environment=${quoted "RECIPE=${recipe.dir}"}
     # RoCE registers all GPU memory.
     LimitMEMLOCK=infinity
     # start.sh leaves a detached supervisor in this cgroup. On SIGTERM,
@@ -197,7 +206,7 @@ let
     # network-online.target does not wait for DHCP on DGX OS. start.sh picks its
     # listen addresses at start (LISTEN_ADDRS=auto), so without this wait it
     # misses the LAN address and the gateway cannot connect.
-    ExecStartPre=/usr/bin/timeout 180 /bin/sh -c 'until ip -4 -o addr show scope global | grep -qF " ${lanPrefix}."; do sleep 2; done'
+    ExecStartPre=/usr/bin/timeout 180 /bin/sh -c ${execArg "until ip -4 -o addr show scope global | grep -qF ${lib.escapeShellArg " ${lanPrefix}."}; do sleep 2; done"}
     # Runs start.sh, then follows /health.
     ExecStart=/usr/local/bin/dsv41-tp4-run
     Restart=on-failure
@@ -217,22 +226,22 @@ let
     Requires=docker.service
     Wants=network-online.target dsv41-recipe.service
     # Skip the start until dsv41-install made the runtime assets.
-    ConditionPathExistsGlob=${home}/.cache/dsv41-tensorfold/assets-*
+    ConditionPathExistsGlob=${specifiers home}/.cache/dsv41-tensorfold/assets-*
     # TP=2 needs both Sparks. Try again until rank 1 is back.
     StartLimitIntervalSec=0
 
     [Service]
     Type=simple
-    User=${cfg.user}
-    Group=${cfg.user}
-    WorkingDirectory=${recipe.dir}
-    Environment=HOME=${home}
-    Environment=PATH=${home}/.local/bin:/usr/local/bin:/usr/bin:/bin
+    User=${specifiers cfg.user}
+    Group=${specifiers cfg.user}
+    WorkingDirectory=${specifiers recipe.dir}
+    Environment=${quoted "HOME=${home}"}
+    Environment=${quoted "PATH=${home}/.local/bin:/usr/local/bin:/usr/bin:/bin"}
     # FOREGROUND=1 keeps start.sh on the rank 0 logs. Thus systemd sees a crash.
     Environment=FOREGROUND=1 PREPARE=0
     LimitMEMLOCK=infinity
-    ExecStart=${recipe.dir}/start.sh
-    ExecStop=${recipe.dir}/stop.sh
+    ExecStart=${execArg "${recipe.dir}/start.sh"}
+    ExecStop=${execArg "${recipe.dir}/stop.sh"}
     Restart=on-failure
     RestartSec=60
     TimeoutStopSec=120
@@ -290,7 +299,7 @@ in
     };
 
     user = lib.mkOption {
-      type = lib.types.str;
+      type = lib.types.strMatching "[^[:cntrl:]]*";
       default = "deploy";
       description = "User that owns the recipe and the weights and runs the model.";
     };
@@ -371,8 +380,8 @@ in
           [Service]
           Type=oneshot
           RemainAfterExit=yes
-          User=${cfg.user}
-          WorkingDirectory=${recipe.dir}
+          User=${specifiers cfg.user}
+          WorkingDirectory=${specifiers recipe.dir}
           ExecStart=/bin/bash -euc '\
             test -d .git || git init -q; \
             if [ "$(git rev-parse HEAD 2>/dev/null || true)" != ${recipe.rev} ]; then \
