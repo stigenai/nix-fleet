@@ -137,7 +137,9 @@ let
       mkdir -p $out/bin $out/libexec $out/runtime-rs/bin $out/share/kata-containers
       cp bin/qemu-system-x86_64 $out/bin/
       cp libexec/virtiofsd $out/libexec/
-      cp runtime-rs/bin/containerd-shim-kata-v2 $out/runtime-rs/bin/
+      cp ${
+        if cfg.memoryResize then "${pkgs.callPackage ../pkgs/kata-shim { }}" else "runtime-rs"
+      }/bin/containerd-shim-kata-v2 $out/runtime-rs/bin/
       cp -r share/kata-qemu $out/share/
       cp ${image} $out/share/kata-containers/kata-containers.img
       cp ${kernel}/vmlinux $out/share/kata-containers/vmlinux.container
@@ -149,12 +151,30 @@ let
       grep -q '^virtio_fs_cache = "always"' $out/kata.toml
       grep -q '^create_container_timeout = 110' $out/kata.toml
       grep -q '^static_sandbox_resource_mgmt = true' $out/kata.toml
+    ''
+    # Outside the text above, so that the package stays the same when this is off.
+    + lib.optionalString cfg.memoryResize ''
+      sed -i -e 's/^static_sandbox_resource_mgmt = .*/static_sandbox_resource_mgmt = false/' \
+        -e 's/^enable_virtio_mem = .*/enable_virtio_mem = true/' \
+        -e 's/^default_maxmemory = .*/default_maxmemory = 32768/' \
+        -e 's/^reclaim_guest_freed_memory = .*/reclaim_guest_freed_memory = true/' $out/kata.toml
+      grep -q '^static_sandbox_resource_mgmt = false' $out/kata.toml
+      grep -q '^enable_virtio_mem = true' $out/kata.toml
+      grep -q '^default_maxmemory = 32768' $out/kata.toml
+      grep -q '^reclaim_guest_freed_memory = true' $out/kata.toml
     '';
   };
 in
 {
   options.nixfleet.modules.kata.enable =
     lib.mkEnableOption "the containerd runtime `kata` (one VM for each pod)";
+
+  options.nixfleet.modules.kata.memoryResize = lib.mkEnableOption ''
+    a change of the VM memory while the pod runs. It uses the shim from our Kata
+    fork (pkgs/kata-shim). A VM starts with 2 GiB plus its limits. When the
+    memory limit of the pod changes, the VM grows or shrinks. Freed memory goes
+    back to the host. A VM can have 32 GiB at most: with larger limits it does
+    not start. New VMs only'';
 
   config = lib.mkIf cfg.enable {
     nixfleet.hooks.preActivate = ''
