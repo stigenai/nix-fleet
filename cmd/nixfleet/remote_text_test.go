@@ -247,7 +247,7 @@ esac
 	drifts := map[string][][2]string{
 		"content": {managed("h", "644"), {"sha256sum", noSpace + "  /etc/a"}, {"stat -c", "644 root root"}},
 		"mode":    {managed("h", hostileText), {"sha256sum", "h  /etc/a"}, {"stat -c", noSpace + " root root"}},
-		"missing": {managed("h", "644"), {"sha256sum", "MISSING"}, {"stat -c", "644 root root"}},
+		"missing": {managed("h", "644"), {"sha256sum", failReply}},
 	}
 	type row struct {
 		name    string

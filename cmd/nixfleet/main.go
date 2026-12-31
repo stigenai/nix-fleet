@@ -245,11 +245,11 @@ Compares desired configuration against current deployed state to show:
 					} else {
 						changedCount++
 						fmt.Printf("  Status: CHANGES PENDING\n")
-						fmt.Printf("  Current path: %s\n", hostState.StorePath)
+						printRemote("  Current path: %s\n", hostState.StorePath)
 						fmt.Printf("  New path:     %s\n", closure.StorePath)
 						if showDiff {
 							fmt.Printf("  Hash diff:\n")
-							fmt.Printf("    - %s (current)\n", hostState.ManifestHash)
+							printRemote("    - %s (current)\n", hostState.ManifestHash)
 							fmt.Printf("    + %s (new)\n", closure.ManifestHash)
 						}
 					}
@@ -432,7 +432,7 @@ func applyCmd() *cobra.Command {
 					if err != nil {
 						fmt.Printf("  Health check failed: %v\n", err)
 					} else {
-						fmt.Printf("  System status: %s", result.Stdout)
+						printRemote("  System status: %s", result.Stdout)
 					}
 				}
 
@@ -647,21 +647,21 @@ Use --all to show extended status including update counts and drift.`,
 						gen = gen[:22] + "..."
 					}
 
-					fmt.Printf("%-18s %-7s %-15s %-6s %-6s %-8s %s\n", host.Name, host.Base, host.Addr, rebootStr, driftStr, updatesStr, gen)
+					printRemote("%-18s %-7s %-15s %-6s %-6s %-8s %s\n", host.Name, host.Base, host.Addr, rebootStr, driftStr, updatesStr, gen)
 				} else {
 					// Truncate store path for display
 					if len(current) > 40 {
 						current = current[:37] + "..."
 					}
 
-					fmt.Printf("%-20s %-8s %-15s %-10s %s\n", host.Name, host.Base, host.Addr, rebootStr, current)
+					printRemote("%-20s %-8s %-15s %-10s %s\n", host.Name, host.Base, host.Addr, rebootStr, current)
 				}
 
 				// Verbose output
 				if verbose && hostState != nil {
-					fmt.Printf("  Last Apply: %s (gen %d)\n", hostState.LastApply.Format(time.RFC3339), hostState.CurrentGeneration)
+					printRemote("  Last Apply: %s (gen %d)\n", hostState.LastApply.Format(time.RFC3339), hostState.CurrentGeneration)
 					if hostState.ApplyDuration != "" {
-						fmt.Printf("  Apply Duration: %s\n", hostState.ApplyDuration)
+						printRemote("  Apply Duration: %s\n", hostState.ApplyDuration)
 					}
 					if len(hostState.ServiceHealth) > 0 {
 						healthy := 0
@@ -677,16 +677,16 @@ Use --all to show extended status including update counts and drift.`,
 					}
 					if hostState.Kairos != nil {
 						if hostState.Kairos.Version != "" || hostState.Kairos.BootMode != "" {
-							fmt.Printf("  Kairos: %s (%s)\n", hostState.Kairos.Version, hostState.Kairos.BootMode)
+							printRemote("  Kairos: %s (%s)\n", hostState.Kairos.Version, hostState.Kairos.BootMode)
 						}
 						if hostState.Kairos.BootedImage != "" {
-							fmt.Printf("  Kairos Booted: %s\n", hostState.Kairos.BootedImage)
+							printRemote("  Kairos Booted: %s\n", hostState.Kairos.BootedImage)
 						}
 						if hostState.Kairos.StagedImage != "" {
-							fmt.Printf("  Kairos Staged: %s\n", hostState.Kairos.StagedImage)
+							printRemote("  Kairos Staged: %s\n", hostState.Kairos.StagedImage)
 						}
 						if hostState.Kairos.PreviousImage != "" {
-							fmt.Printf("  Kairos Previous: %s\n", hostState.Kairos.PreviousImage)
+							printRemote("  Kairos Previous: %s\n", hostState.Kairos.PreviousImage)
 						}
 					}
 					fmt.Println()
@@ -842,8 +842,8 @@ func osUpdateCheckCmd() *cobra.Command {
 						}
 					}
 					if st, serr := kd.GetState(ctx, client); serr == nil && st != nil {
-						fmt.Printf("  Boot mode:        %s\n", st.BootMode)
-						fmt.Printf("  Kairos version:   %s (%s)\n", st.Kairos.Version, st.Kairos.Flavor)
+						printRemote("  Boot mode:        %s\n", st.BootMode)
+						printRemote("  Kairos version:   %s (%s)\n", st.Kairos.Version, st.Kairos.Flavor)
 						fmt.Printf("  Write protected:  %v (in_ram: %v)\n", st.WriteProtected, st.InRAM)
 					}
 					fmt.Printf("  Total pending:    %d\n", pending.TotalCount)
@@ -852,7 +852,7 @@ func osUpdateCheckCmd() *cobra.Command {
 					}
 					if verbose && pending.TotalCount > 0 {
 						for _, pkg := range pending.RegularUpdates {
-							fmt.Printf("  Target image:     %s -> %s\n", pkg.CurrentVersion, pkg.NewVersion)
+							printRemote("  Target image:     %s -> %s\n", pkg.CurrentVersion, pkg.NewVersion)
 						}
 					}
 				} else {
@@ -866,10 +866,10 @@ func osUpdateCheckCmd() *cobra.Command {
 					if verbose && pending.TotalCount > 0 {
 						fmt.Println("  Packages:")
 						for _, pkg := range pending.SecurityUpdates {
-							fmt.Printf("    [SECURITY] %s: %s -> %s\n", pkg.Name, pkg.CurrentVersion, pkg.NewVersion)
+							printRemote("    [SECURITY] %s: %s -> %s\n", pkg.Name, pkg.CurrentVersion, pkg.NewVersion)
 						}
 						for _, pkg := range pending.RegularUpdates {
-							fmt.Printf("    %s: %s -> %s\n", pkg.Name, pkg.CurrentVersion, pkg.NewVersion)
+							printRemote("    %s: %s -> %s\n", pkg.Name, pkg.CurrentVersion, pkg.NewVersion)
 						}
 					}
 				}
@@ -1021,15 +1021,15 @@ Strategies:
 						if serr := persistKairosUpdateState(ctx, stateMgr, client, host, result); serr != nil {
 							fmt.Printf("  Warning: failed to persist Kairos state: %v\n", serr)
 						}
-						fmt.Printf("  Staged Kairos image: %s\n", result.StagedImage)
+						printRemote("  Staged Kairos image: %s\n", result.StagedImage)
 					} else {
 						fmt.Printf("  Updated %d package(s)\n", len(result.PackagesUpdated))
 						if verbose && len(result.PackagesUpdated) > 0 {
 							for _, pkg := range result.PackagesUpdated {
 								if pkg.OldVersion != "" {
-									fmt.Printf("    %s: %s -> %s\n", pkg.Name, pkg.OldVersion, pkg.NewVersion)
+									printRemote("    %s: %s -> %s\n", pkg.Name, pkg.OldVersion, pkg.NewVersion)
 								} else {
-									fmt.Printf("    %s\n", pkg.Name)
+									printRemote("    %s\n", pkg.Name)
 								}
 							}
 						}
@@ -1227,7 +1227,7 @@ any reboot flag. Use --reboot to schedule a coordinated reboot afterward.`,
 				}
 
 				if !assumeYes {
-					fmt.Printf("Roll back %s to %s (stage-only)? [y/N]: ", host.Name, target)
+					printRemote("Roll back %s to %s (stage-only)? [y/N]: ", host.Name, target)
 					var resp string
 					_, _ = fmt.Scanln(&resp)
 					if !strings.HasPrefix(strings.ToLower(strings.TrimSpace(resp)), "y") {
@@ -1253,7 +1253,7 @@ any reboot flag. Use --reboot to schedule a coordinated reboot afterward.`,
 					fmt.Printf("%s: warning: failed to persist Kairos state: %v\n", host.Name, serr)
 				}
 
-				fmt.Printf("%s: staged rollback to %s (reboot required)\n", host.Name, res.StagedImage)
+				printRemote("%s: staged rollback to %s (reboot required)\n", host.Name, res.StagedImage)
 				if allowReboot && res.RebootRequired {
 					delay := rebootDelay
 					if delay <= 0 {
@@ -1600,7 +1600,7 @@ Always serial — one host at a time — to protect shared services.`,
 						failed++
 						continue
 					}
-					fmt.Printf("  current: %s (%s)  free /: %d MiB  target: %q\n",
+					printRemote("  current: %s (%s)  free /: %d MiB  target: %q\n",
 						info.CurrentVersion, info.Codename, info.FreeRootMB, host.OSUpdate.KairosImage)
 					if checkOnly || dryRun {
 						fmt.Println()
@@ -1620,7 +1620,7 @@ Always serial — one host at a time — to protect shared services.`,
 				if info.RunningEOL {
 					eolNote = " [running release is EOL]"
 				}
-				fmt.Printf("  current: %s (%s)%s  free /: %d MiB  free /boot: %d MiB  target: %q\n",
+				printRemote("  current: %s (%s)%s  free /: %d MiB  free /boot: %d MiB  target: %q\n",
 					info.CurrentVersion, info.Codename, eolNote, info.FreeRootMB, info.FreeBootMB, info.TargetRelease)
 
 				if checkOnly || dryRun {
@@ -1671,7 +1671,7 @@ Always serial — one host at a time — to protect shared services.`,
 					if dest == "" && info.RunningEOL {
 						dest = "codename " + nextCodename + " (EOL sources rewrite)"
 					}
-					fmt.Printf("  Proceed with upgrade of %s → %s? [y/N]: ", host.Name, dest)
+					printRemote("  Proceed with upgrade of %s → %s? [y/N]: ", host.Name, dest)
 					var resp string
 					_, _ = fmt.Scanln(&resp)
 					if !strings.HasPrefix(strings.ToLower(strings.TrimSpace(resp)), "y") {
@@ -1736,7 +1736,7 @@ Always serial — one host at a time — to protect shared services.`,
 					if i := strings.LastIndex(tail, "\n"); i >= 0 {
 						last = tail[i+1:]
 					}
-					fmt.Printf("    … %s\n", last)
+					printRemote("    … %s\n", last)
 				})
 				if err != nil {
 					fmt.Printf("  upgrade wait failed: %v (check %s on host)\n\n", err, cfg.LogPath)
@@ -2046,7 +2046,7 @@ func rebootStatusCmd() *cobra.Command {
 					}
 				}
 
-				fmt.Printf("%-20s %-10s %-15s %s\n", host.Name, host.Base, rebootStr, reason)
+				printRemote("%-20s %-10s %-15s %s\n", host.Name, host.Base, rebootStr, reason)
 			}
 
 			if failed > 0 {
@@ -3063,15 +3063,15 @@ func driftCheckCmd() *cobra.Command {
 					fmt.Printf("%s: DRIFT DETECTED (%d/%d files)\n", host.Name, driftCount, len(results))
 					for _, r := range results {
 						if r.HasDrift() {
-							fmt.Printf("  - %s: %s\n", r.Path, r.Status)
+							printRemote("  - %s: %s\n", r.Path, r.Status)
 							if verbose {
 								switch r.Status {
 								case state.DriftStatusContentChanged:
-									fmt.Printf("      expected hash: %s\n", r.Expected.Hash[:16]+"...")
-									fmt.Printf("      actual hash:   %s\n", r.Actual.Hash[:16]+"...")
+									printRemote("      expected hash: %.16s...\n", r.Expected.Hash)
+									printRemote("      actual hash:   %.16s...\n", r.Actual.Hash)
 								case state.DriftStatusPermissionsChanged:
-									fmt.Printf("      expected: %s %s:%s\n", r.Expected.Mode, r.Expected.Owner, r.Expected.Group)
-									fmt.Printf("      actual:   %s %s:%s\n", r.Actual.Mode, r.Actual.Owner, r.Actual.Group)
+									printRemote("      expected: %s %s:%s\n", r.Expected.Mode, r.Expected.Owner, r.Expected.Group)
+									printRemote("      actual:   %s %s:%s\n", r.Actual.Mode, r.Actual.Owner, r.Actual.Group)
 								}
 							}
 						}
@@ -3188,19 +3188,19 @@ a full re-apply is recommended as file contents come from the Nix store.`,
 					}
 
 					if dryRun {
-						fmt.Printf("%s: would fix %s (%s)\n", host.Name, r.Path, r.Status)
+						printRemote("%s: would fix %s (%s)\n", host.Name, r.Path, r.Status)
 						continue
 					}
 
 					if r.Status == state.DriftStatusContentChanged {
-						fmt.Printf("%s: %s - content changed, run 'nixfleet apply' to restore\n", host.Name, r.Path)
+						printRemote("%s: %s - content changed, run 'nixfleet apply' to restore\n", host.Name, r.Path)
 						skipped++
 						unresolved = append(unresolved, r.Path)
 						continue
 					}
 
 					if r.Status == state.DriftStatusMissing {
-						fmt.Printf("%s: %s - file missing, run 'nixfleet apply' to restore\n", host.Name, r.Path)
+						printRemote("%s: %s - file missing, run 'nixfleet apply' to restore\n", host.Name, r.Path)
 						skipped++
 						unresolved = append(unresolved, r.Path)
 						continue
@@ -3214,7 +3214,7 @@ a full re-apply is recommended as file contents come from the Nix store.`,
 							unresolved = append(unresolved, r.Path)
 							continue
 						}
-						fmt.Printf("%s: fixed permissions on %s\n", host.Name, r.Path)
+						printRemote("%s: fixed permissions on %s\n", host.Name, r.Path)
 						fixed++
 					}
 				}
@@ -3310,7 +3310,7 @@ func driftStatusCmd() *cobra.Command {
 					}
 				}
 
-				fmt.Printf("%-20s %-10s %-15s %s\n", host.Name, driftStr, lastCheck, filesStr)
+				printRemote("%-20s %-10s %-15s %s\n", host.Name, driftStr, lastCheck, filesStr)
 			}
 
 			if failed > 0 {
@@ -3764,10 +3764,10 @@ func pullModeStatusCmd() *cobra.Command {
 					} else {
 						fmt.Println("  Timer: inactive")
 					}
-					fmt.Printf("  Last run: %s", status.LastRun)
-					fmt.Printf("  Last result: %s", status.LastResult)
-					fmt.Printf("  Next run: %s", status.NextRun)
-					fmt.Printf("  Current commit: %s", status.CurrentCommit)
+					printRemote("  Last run: %s", status.LastRun)
+					printRemote("  Last result: %s", status.LastResult)
+					printRemote("  Next run: %s", status.NextRun)
+					printRemote("  Current commit: %s", status.CurrentCommit)
 				}
 				fmt.Println()
 			}
@@ -5799,6 +5799,11 @@ func remoteErr(result *ssh.ExecResult, err error) error {
 	return fmt.Errorf("exit status %d: %s", result.ExitCode, strings.TrimSpace(result.Stderr))
 }
 
+// printRemote prints text that holds values from a host. See ssh.CleanText.
+func printRemote(format string, args ...any) {
+	fmt.Print(ssh.CleanText(fmt.Sprintf(format, args...)))
+}
+
 func k0sCmd() *cobra.Command {
 	cmd := &cobra.Command{
 		Use:   "k0s",
@@ -6083,7 +6088,7 @@ Example:
 				return fmt.Errorf("failed to get host IP address: %w", remoteErr(ipResult, err))
 			}
 			hostIP := strings.TrimSpace(ipResult.Stdout)
-			fmt.Printf("  Host IP: %s\n", hostIP)
+			printRemote("  Host IP: %s\n", hostIP)
 
 			// Build SANs list (include both hostname and IP)
 			allSANs := append([]string{host.Addr, host.Name, hostIP}, apiSANs...)
@@ -6430,7 +6435,7 @@ Examples:
 				}
 
 				fmt.Printf("\n%s:\n", host.Name)
-				fmt.Println(statusResult.Stdout)
+				printRemote("%s\n", statusResult.Stdout)
 
 				// Get detailed status from reconciler
 				k0sStatus, err := reconciler.GetStatus(ctx, client)
@@ -6443,7 +6448,7 @@ Examples:
 							if !node.Ready {
 								readyStr = "NotReady"
 							}
-							fmt.Printf("  - %s: %s\n", node.Name, readyStr)
+							printRemote("  - %s: %s\n", node.Name, readyStr)
 						}
 					}
 
@@ -6451,7 +6456,7 @@ Examples:
 					if len(k0sStatus.HelmReleases) > 0 {
 						fmt.Println("\nHelm Releases:")
 						for _, rel := range k0sStatus.HelmReleases {
-							fmt.Printf("  - %s: %s (%s)\n", rel.Name, rel.Version, rel.Status)
+							printRemote("  - %s: %s (%s)\n", rel.Name, rel.Version, rel.Status)
 						}
 					}
 
@@ -6459,7 +6464,7 @@ Examples:
 					if len(k0sStatus.IPPools) > 0 {
 						fmt.Println("\nLoadBalancer IP Pools:")
 						for _, p := range k0sStatus.IPPools {
-							fmt.Printf("  - %s: %s\n", p.Name, p.CIDR)
+							printRemote("  - %s: %s\n", p.Name, p.CIDR)
 						}
 					}
 				}
@@ -6471,7 +6476,7 @@ Examples:
 						k0sState := hostState.K0s
 						fmt.Println("\nTracked State:")
 						if len(k0sState.ConfigHash) > 16 {
-							fmt.Printf("  Config Hash: %s...\n", k0sState.ConfigHash[:16])
+							printRemote("  Config Hash: %s...\n", k0sState.ConfigHash[:16])
 						}
 						if !k0sState.LastReconcile.IsZero() {
 							fmt.Printf("  Last Reconcile: %s\n", k0sState.LastReconcile.Format("2006-01-02 15:04:05"))
@@ -6480,14 +6485,14 @@ Examples:
 						if len(k0sState.HelmCharts) > 0 {
 							fmt.Printf("  Tracked Charts: %d\n", len(k0sState.HelmCharts))
 							for _, c := range k0sState.HelmCharts {
-								fmt.Printf("    - %s (%s)\n", c.Name, c.Namespace)
+								printRemote("    - %s (%s)\n", c.Name, c.Namespace)
 							}
 						}
 
 						if len(k0sState.Manifests) > 0 {
 							fmt.Printf("  Tracked Manifests: %d\n", len(k0sState.Manifests))
 							for _, m := range k0sState.Manifests {
-								fmt.Printf("    - %s/%s (%s)\n", m.Kind, m.Name, m.LogicalName)
+								printRemote("    - %s/%s (%s)\n", m.Kind, m.Name, m.LogicalName)
 							}
 						}
 					}
