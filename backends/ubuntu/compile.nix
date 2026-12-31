@@ -249,7 +249,9 @@ let
     LOCK_FILE="/var/run/nixfleet-pull.lock"
     SCRIPT_PATH="/usr/local/bin/nixfleet-pull"
     ${optionalString (pullCfg.webhook.url != null) "WEBHOOK_URL=${escapeShellArg pullCfg.webhook.url}"}
-    ${optionalString (pullCfg.webhook.secret != null) "WEBHOOK_SECRET=${escapeShellArg pullCfg.webhook.secret}"}
+    ${optionalString (
+      pullCfg.webhook.secret != null
+    ) "WEBHOOK_SECRET=${escapeShellArg pullCfg.webhook.secret}"}
     ${optionalString (pullCfg.webhook.secret != null) (
       builtins.readFile ../../cmd/nixfleet/internal/pullmode/webhook-sign.sh
     )}

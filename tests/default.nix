@@ -407,194 +407,202 @@ in
 
   pull-literal-values =
     let
-      fixture = enabled: mkNixFleetConfiguration {
-        system = pkgs.stdenv.hostPlatform.system;
-        modules = [
-          {
-            nixfleet.host = {
-              name = "fixture $VALUE";
-              base = "ubuntu";
-              addr = "127.0.0.1";
-            };
-            nixfleet.pullMode = {
-              enable = true;
-              repoURL = "unused";
-              repoPath = "fixture repo's $VALUE";
-              branch = "--upload-pack=fixture-main $VALUE";
-              retryFailedApply = false;
-              webhook = {
-                url = "-fixture URL $VALUE";
-                secret = if enabled then "fixture key $VALUE \"quoted\" $(printf sentinel) `printf sentinel`" else null;
+      fixture =
+        enabled:
+        mkNixFleetConfiguration {
+          system = pkgs.stdenv.hostPlatform.system;
+          modules = [
+            {
+              nixfleet.host = {
+                name = "fixture $VALUE";
+                base = "ubuntu";
+                addr = "127.0.0.1";
               };
-              homeManager = {
-                enable = enabled;
-                user = "fixture user $VALUE";
-                dotfilesPath = "fixture dotfiles' $VALUE";
-                branch = "--upload-pack=fixture-dotfiles $VALUE";
-                sshKeyPath = "fixture ssh key' $VALUE";
-                configName = "fixture config $VALUE";
+              nixfleet.pullMode = {
+                enable = true;
+                repoURL = "unused";
+                repoPath = "fixture repo's $VALUE";
+                branch = "--upload-pack=fixture-main $VALUE";
+                retryFailedApply = false;
+                webhook = {
+                  url = "-fixture URL $VALUE";
+                  secret =
+                    if enabled then "fixture key $VALUE \"quoted\" $(printf sentinel) `printf sentinel`" else null;
+                };
+                homeManager = {
+                  enable = enabled;
+                  user = "fixture user $VALUE";
+                  dotfilesPath = "fixture dotfiles' $VALUE";
+                  branch = "--upload-pack=fixture-dotfiles $VALUE";
+                  sshKeyPath = "fixture ssh key' $VALUE";
+                  configName = "fixture config $VALUE";
+                };
               };
-            };
-          }
-        ];
-      };
+            }
+          ];
+        };
     in
-    pkgs.runCommand "check-pull-literal-values" {
-      nativeBuildInputs = [ pkgs.bash pkgs.openssl ];
-    } ''
-      script=${(fixture true).config.nixfleet.ubuntu.system.pullMode}/nixfleet-pull
-      awk '/^[[:space:]]*log\(\)/ { exit } { print }' "$script" > assignments
-      VALUE=expanded bash -eu -c '
-        source assignments
-        printf "%s\n" "$REPO_PATH" "$HOST_NAME" "$BRANCH" "$WEBHOOK_URL" "$WEBHOOK_SECRET" \
-          "$HM_USER" "$HM_DOTFILES_PATH" "$HM_BRANCH" "$HM_SSH_KEY" "$HM_CONFIG_NAME"
-      ' > actual
-      diff -u - actual <<'EXPECTED'
-      fixture repo's $VALUE
-      fixture $VALUE
-      --upload-pack=fixture-main $VALUE
-      -fixture URL $VALUE
-      fixture key $VALUE "quoted" $(printf sentinel) `printf sentinel`
-      fixture user $VALUE
-      fixture dotfiles' $VALUE
-      --upload-pack=fixture-dotfiles $VALUE
-      fixture ssh key' $VALUE
-      fixture config $VALUE
-      EXPECTED
+    pkgs.runCommand "check-pull-literal-values"
+      {
+        nativeBuildInputs = [
+          pkgs.bash
+          pkgs.openssl
+        ];
+      }
+      ''
+        script=${(fixture true).config.nixfleet.ubuntu.system.pullMode}/nixfleet-pull
+        awk '/^[[:space:]]*log\(\)/ { exit } { print }' "$script" > assignments
+        VALUE=expanded bash -eu -c '
+          source assignments
+          printf "%s\n" "$REPO_PATH" "$HOST_NAME" "$BRANCH" "$WEBHOOK_URL" "$WEBHOOK_SECRET" \
+            "$HM_USER" "$HM_DOTFILES_PATH" "$HM_BRANCH" "$HM_SSH_KEY" "$HM_CONFIG_NAME"
+        ' > actual
+        diff -u - actual <<'EXPECTED'
+        fixture repo's $VALUE
+        fixture $VALUE
+        --upload-pack=fixture-main $VALUE
+        -fixture URL $VALUE
+        fixture key $VALUE "quoted" $(printf sentinel) `printf sentinel`
+        fixture user $VALUE
+        fixture dotfiles' $VALUE
+        --upload-pack=fixture-dotfiles $VALUE
+        fixture ssh key' $VALUE
+        fixture config $VALUE
+        EXPECTED
 
-      export FIXTURE_ROOT="$PWD"
-      export REPO_ROOT="$PWD"
-      mkdir -p bin "fixture repo's \$VALUE"
-      export DOTFILES="fixture dotfiles' \$VALUE"
-      export KEY="fixture ssh key' \$VALUE"
-      mkdir -p "fixture repo's \$VALUE/$DOTFILES/.git"
-      touch "fixture repo's \$VALUE/$KEY"
-      sed -e '/export PATH=/d' \
-          -e "s|/var/log/nixfleet/pull.log|$PWD/pull.log|g" \
-          -e "s|/var/run/nixfleet-pull.lock|$PWD/pull.lock|g" "$script" > pull
-      cat > bin/git <<'SH'
-      #!/usr/bin/env bash
-      set -eu
-      if [[ "$1" = -C ]]; then
-        test "$2" = "$DOTFILES"
-        shift 2
+        export FIXTURE_ROOT="$PWD"
+        export REPO_ROOT="$PWD"
+        mkdir -p bin "fixture repo's \$VALUE"
+        export DOTFILES="fixture dotfiles' \$VALUE"
+        export KEY="fixture ssh key' \$VALUE"
+        mkdir -p "fixture repo's \$VALUE/$DOTFILES/.git"
+        touch "fixture repo's \$VALUE/$KEY"
+        sed -e '/export PATH=/d' \
+            -e "s|/var/log/nixfleet/pull.log|$PWD/pull.log|g" \
+            -e "s|/var/run/nixfleet-pull.lock|$PWD/pull.lock|g" "$script" > pull
+        cat > bin/git <<'SH'
+        #!/usr/bin/env bash
+        set -eu
+        if [[ "$1" = -C ]]; then
+          test "$2" = "$DOTFILES"
+          shift 2
+          case "$1" in
+            fetch)
+              [[ "$#" = 4 && "$2" = -- && "$3" = origin && "$4" = '--upload-pack=fixture-dotfiles $VALUE' ]]
+              if [[ "$FIXTURE_ROOT" = "$REPO_ROOT" ]]; then
+                sh -c "$GIT_SSH_COMMAND"
+              else
+                [[ "''${VIA_SUDO:-}" = yes && -z "''${GIT_SSH_COMMAND:-}" ]]
+              fi
+              touch "$FIXTURE_ROOT/dotfiles-fetch-ok"
+              ;;
+            reset) [[ "$#" = 3 && "$2" = --hard && "$3" = 'origin/--upload-pack=fixture-dotfiles $VALUE' ]] ;;
+            *) exit 1 ;;
+          esac
+          exit
+        fi
+        if [[ "''${PWD##*/}" = "$DOTFILES" ]]; then
+          [[ "$1" = rev-parse ]]
+          printf '%s\n' "$2"
+          exit
+        fi
+        test "$PWD" = "$REPO_ROOT/fixture repo's \$VALUE"
         case "$1" in
+          rev-parse) printf '%s\n' same ;;
           fetch)
-            [[ "$#" = 4 && "$2" = -- && "$3" = origin && "$4" = '--upload-pack=fixture-dotfiles $VALUE' ]]
-            if [[ "$FIXTURE_ROOT" = "$REPO_ROOT" ]]; then
-              sh -c "$GIT_SSH_COMMAND"
-            else
-              [[ "''${VIA_SUDO:-}" = yes && -z "''${GIT_SSH_COMMAND:-}" ]]
-            fi
-            touch "$FIXTURE_ROOT/dotfiles-fetch-ok"
+            test "$#" = 4
+            test "$2" = --
+            test "$3" = origin
+            test "$4" = '--upload-pack=fixture-main $VALUE'
+            touch "$FIXTURE_ROOT/fetch-ok"
             ;;
-          reset) [[ "$#" = 3 && "$2" = --hard && "$3" = 'origin/--upload-pack=fixture-dotfiles $VALUE' ]] ;;
           *) exit 1 ;;
         esac
-        exit
-      fi
-      if [[ "''${PWD##*/}" = "$DOTFILES" ]]; then
-        [[ "$1" = rev-parse ]]
-        printf '%s\n' "$2"
-        exit
-      fi
-      test "$PWD" = "$REPO_ROOT/fixture repo's \$VALUE"
-      case "$1" in
-        rev-parse) printf '%s\n' same ;;
-        fetch)
-          test "$#" = 4
-          test "$2" = --
-          test "$3" = origin
-          test "$4" = '--upload-pack=fixture-main $VALUE'
-          touch "$FIXTURE_ROOT/fetch-ok"
-          ;;
-        *) exit 1 ;;
-      esac
-      SH
-      cat > bin/flock <<'SH'
-      #!/usr/bin/env bash
-      exit 0
-      SH
-      cat > bin/curl <<'SH'
-      #!/usr/bin/env bash
-      set -eu
-      test "$1 $2 $3 $4" = '-s -X POST --url'
-      test "$5" = '-fixture URL $VALUE'
-      test "$6" = -H
-      test "$7" = 'Content-Type: application/json'
-      shift 7
-      if [[ "''${UNSIGNED:-}" != yes ]]; then
-        test "$1" = -H
-        [[ "$2" = 'X-NixFleet-Signature: sha256='?* ]]
+        SH
+        cat > bin/flock <<'SH'
+        #!/usr/bin/env bash
+        exit 0
+        SH
+        cat > bin/curl <<'SH'
+        #!/usr/bin/env bash
+        set -eu
+        test "$1 $2 $3 $4" = '-s -X POST --url'
+        test "$5" = '-fixture URL $VALUE'
+        test "$6" = -H
+        test "$7" = 'Content-Type: application/json'
+        shift 7
+        if [[ "''${UNSIGNED:-}" != yes ]]; then
+          test "$1" = -H
+          [[ "$2" = 'X-NixFleet-Signature: sha256='?* ]]
+          shift 2
+        fi
+        [[ "$#" = 2 && "$1" = -d && "$2" = *'"host":"fixture $VALUE"'* ]]
+        touch "$FIXTURE_ROOT/curl-ok"
+        SH
+        cat > bin/sudo <<'SH'
+        #!/usr/bin/env bash
+        set -eu
+        [[ "$1" = -u && "$2" = 'fixture user $VALUE' ]]
         shift 2
-      fi
-      [[ "$#" = 2 && "$1" = -d && "$2" = *'"host":"fixture $VALUE"'* ]]
-      touch "$FIXTURE_ROOT/curl-ok"
-      SH
-      cat > bin/sudo <<'SH'
-      #!/usr/bin/env bash
-      set -eu
-      [[ "$1" = -u && "$2" = 'fixture user $VALUE' ]]
-      shift 2
-      if [[ "''${MISSING_DIR:-}" = yes && "$1" = bash ]]; then
-        set -- "''${@:1:5}" "$PWD/missing-dir" "''${@:7}"
-      fi
-      VIA_SUDO=yes exec "$@"
-      SH
-      cat > bin/ssh <<'SH'
-      #!/usr/bin/env bash
-      set -eu
-      [[ "$#" = 8 && "$1" = -i && "$2" = "$KEY" ]]
-      [[ "$3 $4 $5 $6 $7 $8" = '-o IdentitiesOnly=yes -o ControlPath=none -o StrictHostKeyChecking=accept-new' ]]
-      SH
-      cat > bin/chown <<'SH'
-      #!/usr/bin/env bash
-      set -eu
-      [[ "$#" = 4 && "$1" = -R && "$2" = -- ]]
-      [[ "$3" = 'fixture user $VALUE:fixture user $VALUE' && "$4" = "$DOTFILES" ]]
-      printf 'x' >> "$FIXTURE_ROOT/chown-ok"
-      SH
-      cat > bin/nix <<'SH'
-      #!/usr/bin/env bash
-      set -eu
-      touch "$FIXTURE_ROOT/nix-called"
-      [[ "''${PWD##*/}" = "$DOTFILES" && "$HOME" = '/home/fixture user $VALUE' ]]
-      [[ "$#" = 6 && "$1 $2 $3 $4 $5" = 'run home-manager -- switch --flake' ]]
-      [[ "$6" = '.#fixture config $VALUE' ]]
-      touch "$FIXTURE_ROOT/switch-ok"
-      SH
-      chmod +x bin/*
-      patchShebangs bin
-      PATH="$PWD/bin:$PATH" VALUE=expanded bash pull
-      test -f fetch-ok
-      test -f curl-ok
-      test -f dotfiles-fetch-ok
-      test -f switch-ok
-      test "$(<chown-ok)" = x
-      mkdir no-key
-      sed 's/^ *HM_SSH_KEY=.*/HM_SSH_KEY=/' pull > pull-no-key
-      FIXTURE_ROOT="$PWD/no-key" PATH="$PWD/bin:$PATH" VALUE=expanded bash pull-no-key
-      test -f no-key/dotfiles-fetch-ok
-      test -f no-key/switch-ok
-      test "$(<no-key/chown-ok)" = x
-      test -f no-key/nix-called
-      mkdir missing
-      MISSING_DIR=yes FIXTURE_ROOT="$PWD/missing" PATH="$PWD/bin:$PATH" VALUE=expanded bash pull-no-key
-      test -f missing/chown-ok
-      test ! -e missing/nix-called
-      mkdir unsigned
-      sed -e '/export PATH=/d' \
-          -e "s|/var/log/nixfleet/pull.log|$PWD/pull.log|g" \
-          -e "s|/var/run/nixfleet-pull.lock|$PWD/pull.lock|g" \
-          ${(fixture false).config.nixfleet.ubuntu.system.pullMode}/nixfleet-pull > pull-unsigned
-      UNSIGNED=yes FIXTURE_ROOT="$PWD/unsigned" PATH="$PWD/bin:$PATH" VALUE=expanded bash pull-unsigned
-      test -f unsigned/fetch-ok
-      test -f unsigned/curl-ok
-      test ! -e unsigned/dotfiles-fetch-ok
-      test ! -e unsigned/switch-ok
-      test ! -e unsigned/chown-ok
-      touch "$out"
-    '';
+        if [[ "''${MISSING_DIR:-}" = yes && "$1" = bash ]]; then
+          set -- "''${@:1:5}" "$PWD/missing-dir" "''${@:7}"
+        fi
+        VIA_SUDO=yes exec "$@"
+        SH
+        cat > bin/ssh <<'SH'
+        #!/usr/bin/env bash
+        set -eu
+        [[ "$#" = 8 && "$1" = -i && "$2" = "$KEY" ]]
+        [[ "$3 $4 $5 $6 $7 $8" = '-o IdentitiesOnly=yes -o ControlPath=none -o StrictHostKeyChecking=accept-new' ]]
+        SH
+        cat > bin/chown <<'SH'
+        #!/usr/bin/env bash
+        set -eu
+        [[ "$#" = 4 && "$1" = -R && "$2" = -- ]]
+        [[ "$3" = 'fixture user $VALUE:fixture user $VALUE' && "$4" = "$DOTFILES" ]]
+        printf 'x' >> "$FIXTURE_ROOT/chown-ok"
+        SH
+        cat > bin/nix <<'SH'
+        #!/usr/bin/env bash
+        set -eu
+        touch "$FIXTURE_ROOT/nix-called"
+        [[ "''${PWD##*/}" = "$DOTFILES" && "$HOME" = '/home/fixture user $VALUE' ]]
+        [[ "$#" = 6 && "$1 $2 $3 $4 $5" = 'run home-manager -- switch --flake' ]]
+        [[ "$6" = '.#fixture config $VALUE' ]]
+        touch "$FIXTURE_ROOT/switch-ok"
+        SH
+        chmod +x bin/*
+        patchShebangs bin
+        PATH="$PWD/bin:$PATH" VALUE=expanded bash pull
+        test -f fetch-ok
+        test -f curl-ok
+        test -f dotfiles-fetch-ok
+        test -f switch-ok
+        test "$(<chown-ok)" = x
+        mkdir no-key
+        sed 's/^ *HM_SSH_KEY=.*/HM_SSH_KEY=/' pull > pull-no-key
+        FIXTURE_ROOT="$PWD/no-key" PATH="$PWD/bin:$PATH" VALUE=expanded bash pull-no-key
+        test -f no-key/dotfiles-fetch-ok
+        test -f no-key/switch-ok
+        test "$(<no-key/chown-ok)" = x
+        test -f no-key/nix-called
+        mkdir missing
+        MISSING_DIR=yes FIXTURE_ROOT="$PWD/missing" PATH="$PWD/bin:$PATH" VALUE=expanded bash pull-no-key
+        test -f missing/chown-ok
+        test ! -e missing/nix-called
+        mkdir unsigned
+        sed -e '/export PATH=/d' \
+            -e "s|/var/log/nixfleet/pull.log|$PWD/pull.log|g" \
+            -e "s|/var/run/nixfleet-pull.lock|$PWD/pull.lock|g" \
+            ${(fixture false).config.nixfleet.ubuntu.system.pullMode}/nixfleet-pull > pull-unsigned
+        UNSIGNED=yes FIXTURE_ROOT="$PWD/unsigned" PATH="$PWD/bin:$PATH" VALUE=expanded bash pull-unsigned
+        test -f unsigned/fetch-ok
+        test -f unsigned/curl-ok
+        test ! -e unsigned/dotfiles-fetch-ok
+        test ! -e unsigned/switch-ok
+        test ! -e unsigned/chown-ok
+        touch "$out"
+      '';
 
   pull-retry-and-lock =
     let
