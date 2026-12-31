@@ -22,6 +22,7 @@ func TestUsageOnlyForCommandLineErrors(t *testing.T) {
 		{args: []string{"run"}, usage: true},
 		// cobra checks required flags after PersistentPreRunE.
 		{args: []string{"pull-mode", "install"}, usage: true},
+		{args: []string{"pull-mode", "install", "--repo", "x", "--webhook-secret", "a", "--webhook-secret-file", "b"}, usage: true},
 	} {
 		out, err := runCLI(t, tc.args...)
 		if err == nil {
