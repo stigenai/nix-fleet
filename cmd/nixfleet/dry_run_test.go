@@ -128,6 +128,10 @@ func fakeHost(t *testing.T, fail ...string) (string, func() []string) {
 						return
 					}
 					failed := reply == failReply
+					if stderr, ok := strings.CutPrefix(reply, errReply); ok {
+						_, _ = io.WriteString(channel.Stderr(), stderr)
+						failed = true
+					}
 					if failed {
 						reply = ""
 					}
@@ -188,6 +192,9 @@ const dropReply = "\x00drop"
 
 // failReply prints nothing and exits 1.
 const failReply = "\x00fail"
+
+// errReply before a text makes the host print it on stderr and exit 1.
+const errReply = "\x00err"
 
 // fakeReplies holds {command part, reply} pairs that replace fakeReply.
 // sickReplies holds pairs for the SSH user "sick" only. They come first.
