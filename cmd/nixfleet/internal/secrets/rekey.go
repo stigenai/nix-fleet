@@ -10,6 +10,8 @@ import (
 	"os/exec"
 	"path/filepath"
 	"strings"
+
+	"github.com/nixfleet/nixfleet/internal/ssh"
 )
 
 // SecretsNixConfig represents the parsed secrets.nix configuration
@@ -224,7 +226,7 @@ func GetHostAgeKey(ctx context.Context, sshPubKeyPath string) (string, error) {
 	cmd.Stderr = &stderr
 
 	if err := cmd.Run(); err != nil {
-		return "", fmt.Errorf("ssh-to-age failed: %s", stderr.String())
+		return "", fmt.Errorf("ssh-to-age failed: %s", ssh.CleanText(stderr.String()))
 	}
 
 	return strings.TrimSpace(stdout.String()), nil
@@ -249,7 +251,7 @@ func GetHostAgeKeyFromRemote(ctx context.Context, host, user string, port int) (
 	sshCmd.Stderr = &stderr
 
 	if err := sshCmd.Run(); err != nil {
-		return "", fmt.Errorf("SSH failed: %s", stderr.String())
+		return "", fmt.Errorf("SSH failed: %s", ssh.CleanText(stderr.String()))
 	}
 
 	// Convert to age key
@@ -261,7 +263,7 @@ func GetHostAgeKeyFromRemote(ctx context.Context, host, user string, port int) (
 	cmd.Stderr = &stderr
 
 	if err := cmd.Run(); err != nil {
-		return "", fmt.Errorf("ssh-to-age failed: %s", stderr.String())
+		return "", fmt.Errorf("ssh-to-age failed: %s", ssh.CleanText(stderr.String()))
 	}
 
 	return strings.TrimSpace(stdout.String()), nil

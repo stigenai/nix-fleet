@@ -5,6 +5,7 @@ import (
 	"net/http/httptest"
 	"strings"
 	"testing"
+	"time"
 	"unicode"
 
 	"github.com/nixfleet/nixfleet/internal/state"
@@ -54,4 +55,66 @@ func TestDriftFixCleansRemoteStderr(t *testing.T) {
 		t.Fatalf("status %d, err %v: %s", rec.Code, err, rec.Body)
 	}
 	checkClean(t, got.Failures[0].Error, "boom")
+}
+
+func TestDriftAPICleansRemotePath(t *testing.T) {
+	stateJSON, err := json.Marshal(state.HostState{ManagedFiles: map[string]state.FileState{
+		"/etc/a\x1b(2K\r": {Hash: "h"},
+	}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	ts := newTestServer(t)
+	rollbackHost(t, ts, func(cmd string) (string, string, uint32) {
+		switch {
+		case strings.Contains(cmd, state.StatePath):
+			return string(stateJSON), "", 0
+		case strings.Contains(cmd, "sha256sum"):
+			return "h  /etc/a", "", 0
+		}
+		return "", "", 0 // stat gives no mode
+	})
+
+	do := func(method, url string) any {
+		rec := httptest.NewRecorder()
+		ts.mux.ServeHTTP(rec, httptest.NewRequest(method, url, nil))
+		// Decode first: the encoder escapes ESC.
+		var got any
+		if err := json.Unmarshal(rec.Body.Bytes(), &got); err != nil {
+			t.Fatalf("%s: status %d, err %v: %s", url, rec.Code, err, rec.Body)
+		}
+		return got
+	}
+	const want = "stat /etc/a(2K: no mode and owner"
+	checkClean(t, errorTexts(do("POST", "/api/drift/fix?host=web1")), want)
+
+	// The check runs as a job.
+	id, _ := do("POST", "/api/drift/check?host=web1").(map[string]any)["id"].(string)
+	var job map[string]any
+	for deadline := time.Now().Add(5 * time.Second); job["status"] != "completed"; time.Sleep(10 * time.Millisecond) {
+		if time.Now().After(deadline) {
+			t.Fatalf("job did not complete: %v", job)
+		}
+		job = do("GET", "/api/jobs/"+id).(map[string]any)
+	}
+	checkClean(t, errorTexts(job), want)
+}
+
+// errorTexts joins the values of all "error" keys in a decoded JSON reply.
+func errorTexts(v any) string {
+	var text string
+	switch v := v.(type) {
+	case map[string]any:
+		for key, value := range v {
+			if s, ok := value.(string); ok && key == "error" {
+				text += s
+			}
+			text += errorTexts(value)
+		}
+	case []any:
+		for _, value := range v {
+			text += errorTexts(value)
+		}
+	}
+	return text
 }
