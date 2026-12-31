@@ -77,6 +77,8 @@ func TestRemoteTextIsClean(t *testing.T) {
 			[]string{"-H", "h1", "k0s", "kubeconfig"}, "fetching kubeconfig: a\ufffdboom", []string{"kubeconfig admin"}},
 		{"k0s init", [][2]string{{"k0s install controller", hostileText}},
 			[]string{"-H", "h1", "k0s", "init", "--recipient", "age1test"}, "bootstrapping k0s: a\ufffdboom", []string{"test -f", "k0s install controller"}},
+		{"k0s init host IP", [][2]string{{"ip -4 addr show", hostileText}},
+			[]string{"-H", "h1", "k0s", "init", "--recipient", "age1test"}, "host IP address is not valid", nil},
 	} {
 		t.Run(tt.name, func(t *testing.T) {
 			out, errText := remoteText(t, tt.replies, tt.fail, tt.args...)
@@ -314,8 +316,8 @@ esac
 			{"NextElapseUSecRealtime", "next " + hostileText + "\n"},
 			{"rev-parse", "commit " + hostileText + "\n"},
 		}, []string{"pull-mode", "status"}, []string{"Last run: run a", "Last result: result a", "Next run: next a", "Current commit: commit a"}},
-		{"k0s init", false, [][2]string{{"ip -4 addr show", hostileText}},
-			[]string{"-H", "h1", "k0s", "init", "--recipient", "age1test"}, []string{"Host IP: a"}},
+		{"k0s init", false, [][2]string{{"ip -4 addr show", "10.0.0.1\n"}},
+			[]string{"-H", "h1", "k0s", "init", "--recipient", "age1test"}, []string{"Host IP: 10.0.0.1"}},
 		{"k0s status", false, [][2]string{
 			{"sudo k0s status", "status " + hostileText},
 			{"is-active k0s", "active\n"},
