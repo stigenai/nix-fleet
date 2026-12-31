@@ -214,9 +214,9 @@ func TestInlineWebhookSignature(t *testing.T) {
 		})
 	}
 	for name, tt := range map[string]struct{ secret, fail string }{
-		"od fails":                        {"short", "od|-An|-v|-tx1"},
-		"inner openssl fails":             {"short", "openssl|dgst|-sha256|-binary"},
-		"outer openssl fails":             {"short", "openssl|dgst|-sha256"},
+		"od fails":                         {"short", "od|-An|-v|-tx1"},
+		"inner openssl fails":              {"short", "openssl|dgst|-sha256|-binary"},
+		"outer openssl fails":              {"short", "openssl|dgst|-sha256"},
 		"openssl fails to hash a long key": {strings.Repeat("k", 65), "openssl|dgst|-sha256|-binary"},
 	} {
 		t.Run(name, func(t *testing.T) {
