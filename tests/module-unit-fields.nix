@@ -95,8 +95,8 @@ let
     ] "nixfleet-k0s-backup.${name}";
 
   dolt = doltUnit {
-    user = "a b";
-    group = "c";
+    user = "a b%h";
+    group = "c%h";
     dataDir = ''/srv/a b/100%h/$HOME/it's"q'';
   };
   # The path above as systemd must read it from a quoted word.
@@ -258,7 +258,9 @@ let
     ) "*-*-* 02:00:00 UTC"
     // {
       "dolt chown gets one owner operand and one path" =
-        hasLine ''ExecStartPre=+/bin/chown -R "a b:c" ${quotedDir}'' dolt;
+        hasLine ''ExecStartPre=+/bin/chown -R "a b%%h:c%%h" ${quotedDir}'' dolt;
+      "dolt User escapes specifiers" = hasLine "User=a b%%h" dolt;
+      "dolt Group escapes specifiers" = hasLine "Group=c%%h" dolt;
       "dolt ReadWritePaths stays one path" =
         hasLine ''ReadWritePaths="/srv/a b/100%%h/$HOME/it's\"q"'' dolt;
       "dolt WorkingDirectory escapes specifiers" =
