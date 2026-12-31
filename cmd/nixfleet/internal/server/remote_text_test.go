@@ -1,7 +1,11 @@
 package server
 
 import (
+	"bytes"
 	"encoding/json"
+	"log"
+	"os"
+	"net/http"
 	"net/http/httptest"
 	"strings"
 	"testing"
@@ -117,4 +121,103 @@ func errorTexts(v any) string {
 		}
 	}
 	return text
+}
+
+func TestAPIReplyIsClean(t *testing.T) {
+	stateJSON, err := json.Marshal(state.HostState{
+		ManagedFiles: map[string]state.FileState{hostileText: {Hash: "h", Mode: "644", Owner: "root", Group: "root"}},
+		DriftFiles:   []string{hostileText},
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	ts := newTestServer(t)
+	rollbackHost(t, ts, func(cmd string) (string, string, uint32) {
+		switch {
+		case strings.Contains(cmd, state.StatePath):
+			return string(stateJSON), "", 0
+		case strings.Contains(cmd, "apt-get upgrade"):
+			return hostileText, "", 0
+		case strings.Contains(cmd, "chmod"):
+			return "", "denied", 1
+		case strings.Contains(cmd, "sha256sum"):
+			return "h  /etc/a", "", 0
+		}
+		return "600 root root", "", 0
+	})
+
+	for _, tt := range []struct{ name, method, url string }{
+		{"drift fix path", "POST", "/api/drift/fix?host=web1"},
+		{"apt upgrade output", "POST", "/api/hosts/web1/apt/upgrade"},
+		{"state drift files", "GET", "/api/hosts/web1/state"},
+	} {
+		t.Run(tt.name, func(t *testing.T) {
+			rec := httptest.NewRecorder()
+			ts.mux.ServeHTTP(rec, httptest.NewRequest(tt.method, tt.url, nil))
+			body := rec.Body.String()
+			if rec.Code != http.StatusOK || rec.Header().Get("Content-Type") != "application/json" || !strings.HasSuffix(body, "}\n") {
+				t.Fatalf("status %d, type %q: %q", rec.Code, rec.Header().Get("Content-Type"), body)
+			}
+			// Decode first: the encoder escapes ESC.
+			var got any
+			if err := json.Unmarshal(rec.Body.Bytes(), &got); err != nil {
+				t.Fatalf("%v: %q", err, body)
+			}
+			checkClean(t, allStrings(got), "boom")
+		})
+	}
+}
+
+// allStrings joins the keys and the string values of a decoded JSON reply.
+func allStrings(v any) string {
+	var text string
+	switch v := v.(type) {
+	case string:
+		return v
+	case map[string]any:
+		for key, value := range v {
+			text += key + allStrings(value)
+		}
+	case []any:
+		for _, value := range v {
+			text += allStrings(value)
+		}
+	}
+	return text
+}
+
+func TestSchedulerStatusLogIsClean(t *testing.T) {
+	for _, tt := range []struct {
+		name, status string
+		unhealthy    bool
+	}{
+		{"hostile", hostileText, true},
+		{"running", "running\n", false},
+		{"degraded", "degraded\n", false},
+		// The comparison uses the raw text.
+		{"running with ESC", "running\x1b\n", true},
+	} {
+		t.Run(tt.name, func(t *testing.T) {
+			ts := newTestServer(t)
+			delete(ts.inventory.Hosts, "db1")
+			rollbackHost(t, ts, func(cmd string) (string, string, uint32) {
+				if strings.Contains(cmd, "is-system-running") {
+					return tt.status, "", 0
+				}
+				return "", "", 0
+			})
+			var buf bytes.Buffer
+			log.SetOutput(&buf)
+			defer log.SetOutput(os.Stderr)
+			NewScheduler(ts.Server).runHealthCheck(t.Context())
+
+			_, line, found := strings.Cut(buf.String(), "health check web1 - status: ")
+			if found != tt.unhealthy {
+				t.Fatalf("status line: %v, want %v: %q", found, tt.unhealthy, buf.String())
+			}
+			if found {
+				checkClean(t, line, "")
+			}
+		})
+	}
 }
