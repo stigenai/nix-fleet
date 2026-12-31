@@ -298,7 +298,7 @@ func TestSynologyGetReadOnly(t *testing.T) {
 func TestSynologyTextIsPrintable(t *testing.T) {
 	const (
 		bad  = "z\x1b(2J\r\x7f\u009b\nforged"
-		want = `z\x1b[2J\r\x7f\u009b\nforged`
+		want = `z\x1b(2J\r\x7f\u009b\nforged`
 	)
 	var mu sync.Mutex
 	var getData string
@@ -378,7 +378,7 @@ func TestSynologyTextIsPrintable(t *testing.T) {
 	count := func(t *testing.T, s string, n int) {
 		t.Helper()
 		if got := strings.Count(s, want); got != n {
-			t.Errorf("escaped text %d times, want %d:\n%s", got, n, s)
+			t.Errorf("escaped text %d times, want %d in %q", got, n, s)
 		}
 	}
 	lun := synology.Config{ISCSILUNs: []synology.LUN{{Name: "grow", Size: "1G"}}}
@@ -475,8 +475,8 @@ func TestSynologyTextIsPrintable(t *testing.T) {
 			defer tlsSrv.Close()
 			_, port, _ := net.SplitHostPort(tlsSrv.Listener.Addr().String())
 			_, _, err := run(t, synology.Config{HTTPS: true, CAFile: ca}, net.JoinHostPort("localhost", port), tt.args...)
-			if err == nil || !strings.Contains(err.Error(), `valid for z\x1b\r\x7f,`) {
-				t.Errorf("error = %v", err)
+			if err == nil || !strings.Contains(err.Error(), `valid for z\x1b\r\x7f,`) || strings.ContainsFunc(err.Error(), unicode.IsControl) {
+				t.Errorf("error = %q", err)
 			}
 		})
 	}
