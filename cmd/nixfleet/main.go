@@ -89,6 +89,7 @@ It provides Ansible-like UX for:
   - Rolling deployments with canary support`,
 		Version:           version,
 		PersistentPreRunE: refuseDryRun,
+		SilenceErrors:     true, // main() prints the error
 	}
 
 	// Global flags
