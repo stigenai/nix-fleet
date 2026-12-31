@@ -5789,6 +5789,15 @@ Examples:
 // k0s Commands - Kubernetes cluster management
 // =============================================================================
 
+// remoteErr describes a failed remote command. err is nil when the command
+// ran and only its exit status is nonzero.
+func remoteErr(result *ssh.ExecResult, err error) error {
+	if err != nil {
+		return err
+	}
+	return fmt.Errorf("exit status %d: %s", result.ExitCode, strings.TrimSpace(result.Stderr))
+}
+
 func k0sCmd() *cobra.Command {
 	cmd := &cobra.Command{
 		Use:   "k0s",
@@ -6022,7 +6031,7 @@ Example:
 				// Get SSH host key
 				result, err := client.Exec(ctx, "cat /etc/ssh/ssh_host_ed25519_key.pub")
 				if err != nil || result.ExitCode != 0 {
-					fmt.Printf("  Warning: Cannot get SSH key from %s: %v\n", h.Name, err)
+					fmt.Printf("  Warning: Cannot get SSH key from %s: %v\n", h.Name, remoteErr(result, err))
 					continue
 				}
 
@@ -6062,7 +6071,7 @@ Example:
 				installCmd := "curl -sSLf https://get.k0s.sh | sudo sh"
 				installResult, err := client.Exec(ctx, installCmd)
 				if err != nil || installResult.ExitCode != 0 {
-					return fmt.Errorf("installing k0s: %w", err)
+					return fmt.Errorf("installing k0s: %w", remoteErr(installResult, err))
 				}
 			}
 
@@ -6070,7 +6079,7 @@ Example:
 			fmt.Println("Getting host IP address...")
 			ipResult, err := client.Exec(ctx, "ip -4 addr show | grep 'inet ' | grep -v '127.0.0.1' | head -1 | awk '{print $2}' | cut -d/ -f1")
 			if err != nil || ipResult.ExitCode != 0 || strings.TrimSpace(ipResult.Stdout) == "" {
-				return fmt.Errorf("failed to get host IP address: %v", err)
+				return fmt.Errorf("failed to get host IP address: %w", remoteErr(ipResult, err))
 			}
 			hostIP := strings.TrimSpace(ipResult.Stdout)
 			fmt.Printf("  Host IP: %s\n", hostIP)
@@ -6546,7 +6555,7 @@ Example:
 
 				sshKeyResult, err := client.Exec(ctx, "cat /etc/ssh/ssh_host_ed25519_key.pub")
 				if err != nil || sshKeyResult.ExitCode != 0 {
-					return fmt.Errorf("getting SSH key: %w", err)
+					return fmt.Errorf("getting SSH key: %w", remoteErr(sshKeyResult, err))
 				}
 				sshKey := sshKeyResult.Stdout
 
@@ -6655,7 +6664,7 @@ Use this to rotate tokens or generate tokens with different expiry.`,
 			tokenCmd := fmt.Sprintf("sudo k0s token create --role=%s --expiry=%s", ssh.ShellQuote(role), ssh.ShellQuote(expiry))
 			tokenResult, err := client.Exec(ctx, tokenCmd)
 			if err != nil || tokenResult.ExitCode != 0 {
-				return fmt.Errorf("generating token: %w", err)
+				return fmt.Errorf("generating token: %w", remoteErr(tokenResult, err))
 			}
 			token := strings.TrimSpace(tokenResult.Stdout)
 

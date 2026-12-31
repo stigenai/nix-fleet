@@ -62,11 +62,11 @@ func TestRemoteTextIsClean(t *testing.T) {
 		want    string // in the printed text or the error
 		fail    []string
 	}{
-		{"cache configure", [][2]string{{"nix.conf.d", errReply + hostileText}},
+		{"cache configure", [][2]string{{"nix.conf.d", failReply + hostileText}},
 			[]string{"cache", "configure", "--cache-url", "https://cache.invalid"}, "boom", nil},
-		{"drift fix chmod", append([][2]string{{"chmod", errReply + hostileText}}, permissions...),
+		{"drift fix chmod", append([][2]string{{"chmod", failReply + hostileText}}, permissions...),
 			[]string{"drift", "fix"}, "boom", nil},
-		{"run stderr", [][2]string{{"true", errReply + hostileText}},
+		{"run stderr", [][2]string{{"true", failReply + hostileText}},
 			[]string{"run", "true"}, "stderr: a\ufffdboom", nil},
 		{"reboot not scheduled", [][2]string{{"shutdown -r", hostileText}},
 			[]string{"reboot", "now", "--force"}, "reboot not scheduled: a\ufffdboom", []string{"shutdown -r"}},
@@ -116,7 +116,7 @@ func TestRemotePathIsClean(t *testing.T) {
 		{"hash", [][2]string{{"sha256sum", dropReply}}, "hashing /etc/a(2K"},
 		{"stat", [][2]string{hashed, {"stat -c", dropReply}}, "stat /etc/a(2K"},
 		{"no mode", [][2]string{hashed}, "stat /etc/a(2K: no mode and owner"},
-		{"chmod", [][2]string{hashed, {"stat -c", "600 root root"}, {"chmod", errReply + "denied"}}, "failed to fix /etc/a(2K"},
+		{"chmod", [][2]string{hashed, {"stat -c", "600 root root"}, {"chmod", failReply + "denied"}}, "failed to fix /etc/a(2K"},
 	} {
 		for _, verb := range []string{"check", "fix"} {
 			if tt.name == "chmod" && verb == "check" {
