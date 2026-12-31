@@ -8,9 +8,11 @@ import (
 	"strconv"
 	"strings"
 	"testing"
+	"time"
 	"unicode"
 	"unicode/utf8"
 
+	"github.com/nixfleet/nixfleet/internal/agenttui"
 	"github.com/nixfleet/nixfleet/internal/nix"
 	"github.com/nixfleet/nixfleet/internal/osupdate"
 	"github.com/nixfleet/nixfleet/internal/ssh"
@@ -353,5 +355,96 @@ esac
 				t.Logf("error: %v", err)
 			}
 		})
+	}
+}
+
+// agentClient connects to a fake host that gives the replies.
+func agentClient(t *testing.T, replies ...[2]string) *ssh.Client {
+	t.Helper()
+	t.Cleanup(func() { fakeReplies = nil; rootCmd() })
+	inventoryFile, _ := fakeHost(t)
+	fakeReplies = replies
+	data, err := os.ReadFile(inventoryFile)
+	if err != nil {
+		t.Fatal(err)
+	}
+	_, after, _ := strings.Cut(string(data), "ssh_port: ")
+	port, err := strconv.Atoi(strings.TrimSpace(after))
+	if err != nil {
+		t.Fatal(err)
+	}
+	pool := ssh.NewPool(nil)
+	t.Cleanup(func() { pool.Close() })
+	client, err := pool.GetWithUser(t.Context(), "127.0.0.1", port, "root")
+	if err != nil {
+		t.Fatal(err)
+	}
+	return client
+}
+
+// The terminal UI shows these values. JSON can hold an escaped ESC.
+func TestAgentTextIsClean(t *testing.T) {
+	const escaped = `a\u001b\r\u009bboom`
+	client := agentClient(t,
+		[2]string{"get pods", `{"items":[{"metadata":{"name":"` + escaped + `","namespace":"agent-coder"},"status":{"phase":"` + escaped + `"}}]}`},
+		[2]string{"-n agent-sre pod -- openclaw health", hostileText},
+		[2]string{"openclaw health", `{"channels":{"` + escaped + `":{"status":"ok"}},"model":"` + escaped + `","other":"` + escaped + `"}`},
+		[2]string{"openclaw status", hostileText},
+		[2]string{"kubectl logs", hostileText},
+	)
+	ctx := t.Context()
+
+	pods, err := agenttui.GetPods(ctx, client)
+	if err != nil {
+		t.Fatal(err)
+	}
+	checkClean(t, "pod name", pods[0].Name, "boom")
+	checkClean(t, "pod status", pods[0].Status, "boom")
+
+	health, err := agenttui.GetGatewayHealth(ctx, client, "agent-coder", "pod")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(health.Channels) != 1 {
+		t.Fatalf("channels: %+v", health)
+	}
+	checkClean(t, "channel", health.Channels[0].Name, "boom")
+	checkClean(t, "model", health.Model, "boom")
+	other, _ := health.Raw["other"].(string)
+	checkClean(t, "raw field", other, "boom")
+
+	health, err = agenttui.GetGatewayHealth(ctx, client, "agent-sre", "pod")
+	if err != nil {
+		t.Fatal(err)
+	}
+	text, _ := health.Raw["raw"].(string)
+	checkClean(t, "non-JSON reply", text, "boom")
+
+	status, err := agenttui.GetGatewayStatus(ctx, client, "agent-coder", "pod")
+	if err != nil {
+		t.Fatal(err)
+	}
+	checkClean(t, "status", status, "boom")
+	logs, err := agenttui.GetLogs(ctx, client, "agent-coder", "pod", 5)
+	if err != nil {
+		t.Fatal(err)
+	}
+	checkClean(t, "logs", logs, "boom")
+}
+
+func TestGetPodsStopsOnBadJSON(t *testing.T) {
+	client := agentClient(t, [2]string{"get pods", "{not JSON"})
+	done := make(chan error, 1)
+	go func() {
+		_, err := agenttui.GetPods(t.Context(), client)
+		done <- err
+	}()
+	select {
+	case err := <-done:
+		if err != nil {
+			t.Fatal(err)
+		}
+	case <-time.After(5 * time.Second):
+		t.Fatal("GetPods did not return")
 	}
 }
