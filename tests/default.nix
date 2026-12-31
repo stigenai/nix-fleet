@@ -420,17 +420,17 @@ in
               enable = true;
               repoURL = "unused";
               repoPath = "fixture repo's $VALUE";
-              branch = "-fixture $VALUE";
+              branch = "--upload-pack=fixture-main $VALUE";
               retryFailedApply = false;
               webhook = {
                 url = "-fixture URL $VALUE";
-                secret = if enabled then "fixture key $VALUE" else null;
+                secret = if enabled then "fixture key $VALUE \"quoted\" $(printf sentinel) `printf sentinel`" else null;
               };
               homeManager = {
                 enable = enabled;
                 user = "fixture user $VALUE";
                 dotfilesPath = "fixture dotfiles' $VALUE";
-                branch = "-dotfiles $VALUE";
+                branch = "--upload-pack=fixture-dotfiles $VALUE";
                 sshKeyPath = "fixture ssh key' $VALUE";
                 configName = "fixture config $VALUE";
               };
@@ -452,12 +452,12 @@ in
       diff -u - actual <<'EXPECTED'
       fixture repo's $VALUE
       fixture $VALUE
-      -fixture $VALUE
+      --upload-pack=fixture-main $VALUE
       -fixture URL $VALUE
-      fixture key $VALUE
+      fixture key $VALUE "quoted" $(printf sentinel) `printf sentinel`
       fixture user $VALUE
       fixture dotfiles' $VALUE
-      -dotfiles $VALUE
+      --upload-pack=fixture-dotfiles $VALUE
       fixture ssh key' $VALUE
       fixture config $VALUE
       EXPECTED
@@ -480,7 +480,7 @@ in
         shift 2
         case "$1" in
           fetch)
-            [[ "$#" = 4 && "$2" = -- && "$3" = origin && "$4" = '-dotfiles $VALUE' ]]
+            [[ "$#" = 4 && "$2" = -- && "$3" = origin && "$4" = '--upload-pack=fixture-dotfiles $VALUE' ]]
             if [[ "$FIXTURE_ROOT" = "$REPO_ROOT" ]]; then
               sh -c "$GIT_SSH_COMMAND"
             else
@@ -488,7 +488,7 @@ in
             fi
             touch "$FIXTURE_ROOT/dotfiles-fetch-ok"
             ;;
-          reset) [[ "$#" = 3 && "$2" = --hard && "$3" = 'origin/-dotfiles $VALUE' ]] ;;
+          reset) [[ "$#" = 3 && "$2" = --hard && "$3" = 'origin/--upload-pack=fixture-dotfiles $VALUE' ]] ;;
           *) exit 1 ;;
         esac
         exit
@@ -505,7 +505,7 @@ in
           test "$#" = 4
           test "$2" = --
           test "$3" = origin
-          test "$4" = '-fixture $VALUE'
+          test "$4" = '--upload-pack=fixture-main $VALUE'
           touch "$FIXTURE_ROOT/fetch-ok"
           ;;
         *) exit 1 ;;
@@ -549,6 +549,7 @@ in
       set -eu
       [[ "$#" = 4 && "$1" = -R && "$2" = -- ]]
       [[ "$3" = 'fixture user $VALUE:fixture user $VALUE' && "$4" = "$DOTFILES" ]]
+      printf 'x' >> "$FIXTURE_ROOT/chown-ok"
       SH
       cat > bin/nix <<'SH'
       #!/usr/bin/env bash
@@ -565,11 +566,13 @@ in
       test -f curl-ok
       test -f dotfiles-fetch-ok
       test -f switch-ok
+      test "$(<chown-ok)" = x
       mkdir no-key
       sed 's/^ *HM_SSH_KEY=.*/HM_SSH_KEY=/' pull > pull-no-key
       FIXTURE_ROOT="$PWD/no-key" PATH="$PWD/bin:$PATH" VALUE=expanded bash pull-no-key
       test -f no-key/dotfiles-fetch-ok
       test -f no-key/switch-ok
+      test "$(<no-key/chown-ok)" = x
       mkdir unsigned
       sed -e '/export PATH=/d' \
           -e "s|/var/log/nixfleet/pull.log|$PWD/pull.log|g" \
@@ -580,6 +583,7 @@ in
       test -f unsigned/curl-ok
       test ! -e unsigned/dotfiles-fetch-ok
       test ! -e unsigned/switch-ok
+      test ! -e unsigned/chown-ok
       touch "$out"
     '';
 
