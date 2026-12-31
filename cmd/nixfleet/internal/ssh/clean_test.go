@@ -49,7 +49,7 @@ func TestCleanJSON(t *testing.T) {
 	}
 	for in, want := range map[string]string{
 		`{"k\u001b":"v\u001B"}`:                     `{"k":"v"}`,
-		`{"k\u009b\r":"v"}`:                          `{"k":"v"}`,
+		`{"k\u009b\r":"v"}`:                         `{"k":"v"}`,
 		`"a\u009b\u007f\r\b\fz"`:                    `"az"`,
 		`"\n\t\u0009\"\/\u003c\ud83d\ude00\\u001b"`: `"\n\t\u0009\"\/\u003c\ud83d\ude00\\u001b"`,
 		"\"\\\x7fu001b\"":                           `""`, // the removal of DEL makes a new escape
