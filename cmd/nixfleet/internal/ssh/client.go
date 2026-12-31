@@ -3,11 +3,13 @@ package ssh
 import (
 	"bytes"
 	"context"
+	"encoding/json"
 	"fmt"
 	"io"
 	"net"
 	"os"
 	"path/filepath"
+	"regexp"
 	"strings"
 	"sync"
 	"time"
@@ -279,6 +281,21 @@ func CleanText(s string) string {
 		}
 		return r
 	}, s)
+}
+
+var jsonEscape = regexp.MustCompile(`\\(u[0-9a-fA-F]{4}|.)`)
+
+// CleanJSON applies the CleanText rule to the strings in JSON text. It also
+// removes each escape that decodes to a removed character.
+func CleanJSON(s string) string {
+	// CleanText comes first: a removed byte can join the parts of a new escape.
+	return jsonEscape.ReplaceAllStringFunc(CleanText(s), func(escape string) string {
+		var r string
+		if json.Unmarshal([]byte(`"`+escape+`"`), &r) == nil && CleanText(r) == "" {
+			return ""
+		}
+		return escape
+	})
 }
 
 // ExecResult holds the result of a command execution

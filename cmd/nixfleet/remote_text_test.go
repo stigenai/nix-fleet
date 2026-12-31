@@ -1,15 +1,18 @@
 package main
 
 import (
+	"encoding/json"
 	"os"
 	"path/filepath"
 	"slices"
 	"strconv"
 	"strings"
 	"testing"
+	"time"
 	"unicode"
 	"unicode/utf8"
 
+	"github.com/nixfleet/nixfleet/internal/agenttui"
 	"github.com/nixfleet/nixfleet/internal/nix"
 	"github.com/nixfleet/nixfleet/internal/osupdate"
 	"github.com/nixfleet/nixfleet/internal/ssh"
@@ -74,6 +77,8 @@ func TestRemoteTextIsClean(t *testing.T) {
 			[]string{"-H", "h1", "k0s", "kubeconfig"}, "fetching kubeconfig: a\ufffdboom", []string{"kubeconfig admin"}},
 		{"k0s init", [][2]string{{"k0s install controller", hostileText}},
 			[]string{"-H", "h1", "k0s", "init", "--recipient", "age1test"}, "bootstrapping k0s: a\ufffdboom", []string{"test -f", "k0s install controller"}},
+		{"k0s init host IP", [][2]string{{"ip -4 addr show", hostileText}},
+			[]string{"-H", "h1", "k0s", "init", "--recipient", "age1test"}, "host IP address is not valid", nil},
 	} {
 		t.Run(tt.name, func(t *testing.T) {
 			out, errText := remoteText(t, tt.replies, tt.fail, tt.args...)
@@ -212,4 +217,244 @@ func TestRollbackTargetErrorIsClean(t *testing.T) {
 		t.Fatal("want an error")
 	}
 	checkClean(t, "error", err.Error(), "digest a\ufffdboom")
+}
+
+// yamlText is hostileText as the escapes of a YAML string. yaml.v3 decodes them.
+const yamlText = `a\e\r\x9b\x7fboom`
+
+// Each row runs one command that prints text from the host.
+func TestRemoteStdoutIsClean(t *testing.T) {
+	const nixStub = `#!/bin/sh
+case "$*" in
+*path-info*) echo '[{"closureSize":1048576}]' ;;
+build*) echo /nix/store/good-system ;;
+copy*|*" copy "*) ;;
+*) exit 1 ;;
+esac
+`
+	hostState := func(s state.HostState) [2]string {
+		data, err := json.Marshal(s)
+		if err != nil {
+			t.Fatal(err)
+		}
+		return [2]string{"state.json", string(data)}
+	}
+	// noSpace is for fields that a parser splits at white space.
+	const noSpace = "a\x1b\u009b\x7fboom"
+	managed := func(hash, mode string) [2]string {
+		return hostState(state.HostState{ManagedFiles: map[string]state.FileState{
+			hostileText: {Hash: hash, Mode: mode, Owner: "root", Group: "root"},
+		}})
+	}
+	kairosState := [2]string{"kairos-agent state", "boot: \"" + yamlText + "\"\nkairos:\n  image: \"" + yamlText +
+		"\"\n  version: \"" + yamlText + "\"\n  flavor: \"" + yamlText + "\"\n"}
+	drifts := map[string][][2]string{
+		"content": {managed("h", "644"), {"sha256sum", noSpace + "  /etc/a"}, {"stat -c", "644 root root"}},
+		"mode":    {managed("h", hostileText), {"sha256sum", "h  /etc/a"}, {"stat -c", noSpace + " root root"}},
+		"missing": {managed("h", "644"), {"sha256sum", failReply}},
+	}
+	type row struct {
+		name    string
+		kairos  bool
+		replies [][2]string
+		args    []string
+		want    []string
+	}
+	rows := []row{
+		{"plan", false, [][2]string{hostState(state.HostState{StorePath: hostileText, ManifestHash: hostileText})},
+			[]string{"plan", "--diff"}, []string{"Current path: a", "- a"}},
+		{"apply", false, [][2]string{{"is-system-running", hostileText}},
+			[]string{"apply"}, []string{"System status: a"}},
+		{"status", false, [][2]string{hostState(state.HostState{ApplyDuration: hostileText, Kairos: &state.KairosState{
+			Version: hostileText, BootMode: hostileText, BootedImage: hostileText, StagedImage: hostileText, PreviousImage: hostileText,
+		}}), {"readlink", hostileText}},
+			[]string{"-v", "status"}, []string{"Apply Duration: a", "Kairos: a", "Booted: a", "Staged: a", "Previous: a"}},
+		{"status all", false, [][2]string{{"readlink", hostileText}},
+			[]string{"status", "--all"}, []string{"boom"}},
+		{"os-update check", false, [][2]string{{"apt list", "s" + noSpace + "/noble-security 2" + noSpace + " amd64 [upgradable from: 1" + noSpace + "]\n" +
+			"r" + noSpace + "/noble 2 amd64 [upgradable from: 1" + noSpace + "]\n"}},
+			[]string{"-v", "os-update", "check"}, []string{"[SECURITY] sa", "    ra"}},
+		{"os-update check kairos", true, [][2]string{kairosState},
+			[]string{"-v", "os-update", "check"}, []string{"Boot mode:        a", "Kairos version:   a", "Target image:     a"}},
+		{"os-update apply", false, [][2]string{{"apt list", "s" + noSpace + "/noble-security 2 amd64 [upgradable from: 1" + noSpace + "]\n"}},
+			[]string{"-v", "os-update", "apply"}, []string{"    sa"}},
+		{"os-update apply security", false, [][2]string{{"unattended-upgrade", "Packages that will be upgraded: " + noSpace + "\n"}},
+			[]string{"-v", "os-update", "apply", "--security-only"}, []string{"    a"}},
+		{"release-upgrade", false, [][2]string{
+			{"$VERSION_CODENAME", "24.04|" + hostileText},
+			{"do-release-upgrade -c", "New release '" + hostileText + "' available.\n"},
+			{"tail -n 5", "first\n" + hostileText},
+		}, []string{"os-update", "release-upgrade", "--yes", "--poll", "1ms", "--no-reboot"}, []string{"(a", "… a"}},
+		{"release-upgrade prompt", false, [][2]string{{"do-release-upgrade -c", "New release '" + hostileText + "' available.\n"}},
+			[]string{"os-update", "release-upgrade"}, []string{"→ a"}},
+		{"release-upgrade kairos", true, [][2]string{kairosState},
+			[]string{"os-update", "release-upgrade", "--check"}, []string{"current: a"}},
+		{"os-update rollback prompt", true, nil,
+			[]string{"os-update", "rollback", "--to", hostileText}, []string{"Roll back h1 to a"}},
+		{"reboot status", false, [][2]string{{"echo 'yes'", "yes\n"}, {"reboot-required.pkgs", hostileText + "\n"}},
+			[]string{"reboot", "status"}, []string{"(a"}},
+		{"drift check content", false, drifts["content"],
+			[]string{"-v", "drift", "check"}, []string{"  - a", "expected hash: h...", "actual hash:   a"}},
+		{"drift check expected hash", false, [][2]string{managed(hostileText, "644"), {"sha256sum", "h  /etc/a"}, {"stat -c", "644 root root"}},
+			[]string{"-v", "drift", "check"}, []string{"expected hash: a"}},
+		{"drift check mode", false, drifts["mode"],
+			[]string{"-v", "drift", "check"}, []string{"expected: a", "actual:   a"}},
+		{"drift fix dry run", false, drifts["content"],
+			[]string{"--dry-run", "drift", "fix"}, []string{"would fix a"}},
+		{"drift fix content", false, drifts["content"],
+			[]string{"drift", "fix"}, []string{"content changed"}},
+		{"drift fix missing", false, drifts["missing"],
+			[]string{"drift", "fix"}, []string{"file missing"}},
+		{"drift fix mode", false, [][2]string{managed("h", "644"), {"sha256sum", "h  /etc/a"}, {"stat -c", "600 root root"}},
+			[]string{"drift", "fix"}, []string{"fixed permissions on a"}},
+		{"drift status", false, [][2]string{hostState(state.HostState{DriftDetected: true, DriftFiles: []string{hostileText}})},
+			[]string{"-v", "drift", "status"}, []string{"boom"}},
+		{"pull-mode status", false, [][2]string{
+			{"echo not-installed", "installed\n"},
+			{"ExecMainExitTimestamp", "run " + hostileText + "\n"},
+			{"ExecMainStatus", "result " + hostileText + "\n"},
+			{"NextElapseUSecRealtime", "next " + hostileText + "\n"},
+			{"rev-parse", "commit " + hostileText + "\n"},
+		}, []string{"pull-mode", "status"}, []string{"Last run: run a", "Last result: result a", "Next run: next a", "Current commit: commit a"}},
+		{"k0s init", false, [][2]string{{"ip -4 addr show", "10.0.0.1\n"}},
+			[]string{"-H", "h1", "k0s", "init", "--recipient", "age1test"}, []string{"Host IP: 10.0.0.1"}},
+		{"k0s status", false, [][2]string{
+			{"sudo k0s status", "status " + hostileText},
+			{"is-active k0s", "active\n"},
+			{"get nodes -o json", `{"items":[{"metadata":{"name":"a\u001b\r\u009bboom"}}]}`},
+			{"get chart", "c n" + noSpace + " v" + noSpace + "\n"},
+			{"ciliumloadbalancerippool", "p" + noSpace + " r" + noSpace + "\n"},
+			hostState(state.HostState{K0s: &state.K0sState{
+				Enabled: true, ConfigHash: hostileText + "0123456789abcdef",
+				HelmCharts: []state.K0sHelmChartState{{Name: "t" + hostileText, Namespace: hostileText}},
+				Manifests:  []state.K0sManifestState{{Kind: "k" + hostileText, Name: hostileText, LogicalName: hostileText}},
+			}}),
+		}, []string{"k0s", "status", "--state"}, []string{"status a", "- a", "- na", "- pa", "Config Hash: a", "- ta", "- ka"}},
+	}
+	for _, tt := range rows {
+		t.Run(tt.name, func(t *testing.T) {
+			t.Cleanup(func() { fakeReplies = nil; rootCmd() })
+			inventory, _ := fakeHost(t)
+			if tt.kairos {
+				data, err := os.ReadFile(inventory)
+				if err != nil {
+					t.Fatal(err)
+				}
+				kairos := strings.Replace(string(data), "base: ubuntu", "base: kairos\n    os_updates:\n      kairos_image: example.invalid/os:2", 1)
+				if err := os.WriteFile(inventory, []byte(kairos), 0600); err != nil {
+					t.Fatal(err)
+				}
+			}
+			// k0s init looks for age and ssh-to-age.
+			for tool, script := range map[string]string{"nix": nixStub, "age": "#!/bin/sh\nexit 1\n", "ssh-to-age": "#!/bin/sh\nexit 1\n"} {
+				if err := os.WriteFile(filepath.Join(os.Getenv("HOME"), tool), []byte(script), 0700); err != nil {
+					t.Fatal(err)
+				}
+			}
+			fakeReplies = tt.replies
+			// Some rows end with an error. Only the printed text matters here.
+			out, err := runCLI(t, append([]string{"-i", inventory, "-f", t.TempDir()}, tt.args...)...)
+			for _, want := range tt.want {
+				checkClean(t, "output", out, want)
+			}
+			if t.Failed() {
+				t.Logf("error: %v", err)
+			}
+		})
+	}
+}
+
+// agentClient connects to a fake host that gives the replies.
+func agentClient(t *testing.T, replies ...[2]string) *ssh.Client {
+	t.Helper()
+	t.Cleanup(func() { fakeReplies = nil; rootCmd() })
+	inventoryFile, _ := fakeHost(t)
+	fakeReplies = replies
+	data, err := os.ReadFile(inventoryFile)
+	if err != nil {
+		t.Fatal(err)
+	}
+	_, after, _ := strings.Cut(string(data), "ssh_port: ")
+	port, err := strconv.Atoi(strings.TrimSpace(after))
+	if err != nil {
+		t.Fatal(err)
+	}
+	pool := ssh.NewPool(nil)
+	t.Cleanup(func() { pool.Close() })
+	client, err := pool.GetWithUser(t.Context(), "127.0.0.1", port, "root")
+	if err != nil {
+		t.Fatal(err)
+	}
+	return client
+}
+
+// The terminal UI shows these values. JSON can hold an escaped ESC.
+func TestAgentTextIsClean(t *testing.T) {
+	const escaped = `a\u001b\r\u009bboom`
+	client := agentClient(t,
+		[2]string{"get pods", `{"items":[{"metadata":{"name":"` + escaped + `","namespace":"agent-coder"},"status":{"phase":"` + escaped + `"}}]}`},
+		[2]string{"-n agent-sre pod -- openclaw health", hostileText + ` C:\r`},
+		[2]string{"openclaw health", `{"channels":{"` + escaped + `":{"status":"ok"}},"model":"` + escaped + `","other":"` + escaped + `"}`},
+		[2]string{"openclaw status", hostileText},
+		[2]string{"kubectl logs", hostileText},
+	)
+	ctx := t.Context()
+
+	pods, err := agenttui.GetPods(ctx, client)
+	if err != nil {
+		t.Fatal(err)
+	}
+	checkClean(t, "pod name", pods[0].Name, "boom")
+	checkClean(t, "pod status", pods[0].Status, "boom")
+
+	health, err := agenttui.GetGatewayHealth(ctx, client, "agent-coder", "pod")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(health.Channels) != 1 {
+		t.Fatalf("channels: %+v", health)
+	}
+	checkClean(t, "channel", health.Channels[0].Name, "boom")
+	checkClean(t, "model", health.Model, "boom")
+	other, _ := health.Raw["other"].(string)
+	checkClean(t, "raw field", other, "boom")
+
+	health, err = agenttui.GetGatewayHealth(ctx, client, "agent-sre", "pod")
+	if err != nil {
+		t.Fatal(err)
+	}
+	text, _ := health.Raw["raw"].(string)
+	checkClean(t, "non-JSON reply", text, "boom")
+	// This text is not JSON, so a backslash is not an escape.
+	if !strings.HasSuffix(text, `C:\r`) {
+		t.Errorf("non-JSON reply changed: %q", text)
+	}
+
+	status, err := agenttui.GetGatewayStatus(ctx, client, "agent-coder", "pod")
+	if err != nil {
+		t.Fatal(err)
+	}
+	checkClean(t, "status", status, "boom")
+	logs, err := agenttui.GetLogs(ctx, client, "agent-coder", "pod", 5)
+	if err != nil {
+		t.Fatal(err)
+	}
+	checkClean(t, "logs", logs, "boom")
+}
+
+func TestGetPodsStopsOnBadJSON(t *testing.T) {
+	client := agentClient(t, [2]string{"get pods", "{not JSON"})
+	done := make(chan error, 1)
+	go func() {
+		_, err := agenttui.GetPods(t.Context(), client)
+		done <- err
+	}()
+	select {
+	case err := <-done:
+		if err != nil {
+			t.Fatal(err)
+		}
+	case <-time.After(5 * time.Second):
+		t.Fatal("GetPods did not return")
+	}
 }
