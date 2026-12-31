@@ -46,10 +46,25 @@ let
         serverConfigFile = "/run/private dir/$KEY%name.yaml";
       };
     }).config.nixfleet.systemd.units."dolt-server.service".text;
-  pullScript = builtins.readFile (
-    lib.head (
-      lib.splitString " " (lib.last (lib.splitString "cp " secure.ubuntu.system.pullMode.buildCommand))
-    )
+  renderedPullScript =
+    host:
+    builtins.readFile (
+      lib.head (
+        lib.splitString " " (lib.last (lib.splitString "cp " host.ubuntu.system.pullMode.buildCommand))
+      )
+    );
+  pullScript = renderedPullScript secure;
+  inlinePullScript = renderedPullScript (
+    (mkHost {
+      nixfleet.pullMode = {
+        enable = true;
+        repoURL = "https://example.invalid/repo";
+        webhook = {
+          url = "https://example.invalid/hook";
+          secret = "fixture";
+        };
+      };
+    }).config.nixfleet
   );
   rejects = extra: lib.any (a: !a.assertion) (mkHost extra).config.assertions;
   acceptsWebhook =
@@ -86,6 +101,10 @@ let
       lib.hasInfix "webhook-signature --secret-file /run/private/webhook" pullScript
       && !(lib.hasInfix "WEBHOOK_SECRET=" pullScript)
       && !(lib.hasInfix "-hmac" pullScript);
+    "inline webhook signs without an argv key" =
+      lib.hasInfix (builtins.readFile ../cmd/nixfleet/internal/pullmode/webhook-sign.sh) inlinePullScript
+      && lib.hasInfix "| webhook_signature)" inlinePullScript
+      && !(lib.hasInfix "-hmac" inlinePullScript);
 
     "runtime Dolt config is not a managed store file" = !(secure.files ? "/etc/dolt/server.yaml");
     "runtime Dolt config is used" =

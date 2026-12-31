@@ -250,6 +250,9 @@ let
     SCRIPT_PATH="/usr/local/bin/nixfleet-pull"
     ${optionalString (pullCfg.webhook.url != null) ''WEBHOOK_URL="${pullCfg.webhook.url}"''}
     ${optionalString (pullCfg.webhook.secret != null) ''WEBHOOK_SECRET="${pullCfg.webhook.secret}"''}
+    ${optionalString (pullCfg.webhook.secret != null) (
+      builtins.readFile ../../cmd/nixfleet/internal/pullmode/webhook-sign.sh
+    )}
     ${optionalString pullCfg.homeManager.enable ''
       # Home-manager configuration
       HM_ENABLED=true
@@ -281,7 +284,7 @@ let
                 ''
               else
                 ''
-                  local signature=$(echo -n "$payload" | openssl dgst -sha256 -hmac "$WEBHOOK_SECRET" | awk '{print $2}')
+                  local signature=$(echo -n "$payload" | webhook_signature)
                 ''
             }
             curl -s -X POST "$WEBHOOK_URL" \
