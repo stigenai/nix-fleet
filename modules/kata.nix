@@ -156,11 +156,13 @@ let
     + lib.optionalString cfg.memoryResize ''
       sed -i -e 's/^static_sandbox_resource_mgmt = .*/static_sandbox_resource_mgmt = false/' \
         -e 's/^enable_virtio_mem = .*/enable_virtio_mem = true/' \
-        -e 's/^default_maxmemory = .*/default_maxmemory = 32768/' \
+        -e 's/^default_memory = .*/default_memory = 512/' \
+        -e 's/^default_maxmemory = .*/default_maxmemory = 131072/' \
         -e 's/^reclaim_guest_freed_memory = .*/reclaim_guest_freed_memory = true/' $out/kata.toml
       grep -q '^static_sandbox_resource_mgmt = false' $out/kata.toml
       grep -q '^enable_virtio_mem = true' $out/kata.toml
-      grep -q '^default_maxmemory = 32768' $out/kata.toml
+      grep -q '^default_memory = 512' $out/kata.toml
+      grep -q '^default_maxmemory = 131072' $out/kata.toml
       grep -q '^reclaim_guest_freed_memory = true' $out/kata.toml
     '';
   };
@@ -171,10 +173,11 @@ in
 
   options.nixfleet.modules.kata.memoryResize = lib.mkEnableOption ''
     a change of the VM memory while the pod runs. It uses the shim from our Kata
-    fork (pkgs/kata-shim). A VM starts with 2 GiB plus its limits. When the
-    memory limit of the pod changes, the VM grows or shrinks. Freed memory goes
-    back to the host. A VM can have 32 GiB at most: with larger limits it does
-    not start. New VMs only'';
+    fork (pkgs/kata-shim). A VM has 512 MiB plus its limits, so that it stays
+    inside the 1 GiB pod overhead of the RuntimeClass. When the memory limit of
+    the pod changes, the VM grows or shrinks. Freed memory goes back to the host.
+    A VM can have 128 GiB at most: with larger limits it does not start. New VMs
+    only'';
 
   config = lib.mkIf cfg.enable {
     nixfleet.hooks.preActivate = ''
