@@ -324,7 +324,11 @@ func (i *Installer) setupRepository(ctx context.Context, client Execer, config C
 	return nil
 }
 
-func (i *Installer) installPullScript(ctx context.Context, client *ssh.Client, config Config) error {
+type stdinExecer interface {
+	ExecSudoStdin(context.Context, string, []byte) (*ssh.ExecResult, error)
+}
+
+func (i *Installer) installPullScript(ctx context.Context, client stdinExecer, config Config) error {
 	script, err := renderPullScript(config)
 	if err != nil {
 		return err
@@ -341,7 +345,7 @@ func (i *Installer) installPullScript(ctx context.Context, client *ssh.Client, c
 // writeRemoteFile lands data at dest with mode, streaming the content over
 // stdin: argv is readable by every user on the remote host via /proc, and
 // these files carry secrets. umask closes the window before the chmod.
-func writeRemoteFile(ctx context.Context, client *ssh.Client, data []byte, dest, mode string) error {
+func writeRemoteFile(ctx context.Context, client stdinExecer, data []byte, dest, mode string) error {
 	result, err := client.ExecSudoStdin(ctx, writeRemoteFileCommand(dest, mode), data)
 	if err != nil {
 		return err
