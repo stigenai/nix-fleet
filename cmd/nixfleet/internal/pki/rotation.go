@@ -8,7 +8,7 @@ import (
 var systemdServicePath = regexp.MustCompile(`^/[A-Za-z0-9/._+@=:-]*$`)
 
 // SystemdService returns the service unit if all paths contain only supported characters.
-func SystemdService(nixfleetPath, configFile, pkiDir string, identities []string) (string, error) {
+func SystemdService(nixfleetPath, pkiDir string, identities []string) (string, error) {
 	if !systemdServicePath.MatchString(nixfleetPath) {
 		return "", fmt.Errorf("unsupported executable path %q", nixfleetPath)
 	}
@@ -23,14 +23,6 @@ func SystemdService(nixfleetPath, configFile, pkiDir string, identities []string
 		identityArgs += fmt.Sprintf(" --identity %s", id)
 	}
 
-	configArg := ""
-	if configFile != "" {
-		if !systemdServicePath.MatchString(configFile) {
-			return "", fmt.Errorf("unsupported --config path %q", configFile)
-		}
-		configArg = fmt.Sprintf(" --config %s", configFile)
-	}
-
 	return fmt.Sprintf(`[Unit]
 Description=NixFleet PKI Certificate Rotation
 Documentation=https://github.com/nixfleet/nixfleet
@@ -39,7 +31,7 @@ Wants=network-online.target
 
 [Service]
 Type=oneshot
-ExecStart=%s pki renew --pki-dir %s%s%s
+ExecStart=%s pki renew --pki-dir %s%s
 # Run as root to access age identity files
 User=root
 # Prevent accidental exposure of secrets
@@ -49,7 +41,7 @@ ReadWritePaths=%s
 
 [Install]
 WantedBy=multi-user.target
-`, nixfleetPath, pkiDir, identityArgs, configArg, pkiDir), nil
+`, nixfleetPath, pkiDir, identityArgs, pkiDir), nil
 }
 
 // SystemdTimer returns the systemd timer unit content

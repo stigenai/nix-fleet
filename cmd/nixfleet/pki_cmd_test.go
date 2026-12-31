@@ -219,7 +219,7 @@ func TestPKIInstallTimerPathPolicy(t *testing.T) {
 			t.Errorf("want %s error and no preview, got %v, %q", field, err, out)
 		}
 	}
-	for _, field := range []string{"pki-dir", "identity", "config"} {
+	for _, field := range []string{"pki-dir", "identity"} {
 		t.Run(field, func(t *testing.T) {
 			for _, path := range []string{"/p ki", "/a'", "/a\"", "/a\\b", "/a%n", "/a$B", "/a,b", "/a\tb", "/a\rb", "/a\nUser=nobody", "/a\x00", "/é"} {
 				reject(t, field, "--"+field, path)
@@ -247,13 +247,12 @@ func TestPKIInstallTimerPathPolicy(t *testing.T) {
 		t.Fatal(err)
 	}
 	for _, tc := range []struct {
-		name, dir, config string
-		args, identities  []string
+		name, dir        string
+		args, identities []string
 	}{
-		{name: "default", dir: filepath.Join(cwd, "secrets/pki"), args: []string{"--config="}},
+		{name: "default", dir: filepath.Join(cwd, "secrets/pki")},
 		{name: "relative", dir: filepath.Join(cwd, "pki"), args: []string{"--pki-dir", "./pki", "--identity", "first", "--identity", "/second"}, identities: []string{filepath.Join(cwd, "first"), "/second"}},
 		{name: "punctuation", dir: "/srv/pki-1.0+test@a=b:c", args: []string{"--pki-dir", "/srv/pki-1.0+test@a=b:c"}},
-		{name: "config", dir: filepath.Join(cwd, "secrets/pki"), args: []string{"--config", "pki.yaml"}, config: filepath.Join(cwd, "pki.yaml")},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			out, err := run(t, tc.args...)
@@ -263,9 +262,6 @@ func TestPKIInstallTimerPathPolicy(t *testing.T) {
 			wantExec := executable + " pki renew --pki-dir " + tc.dir
 			for _, id := range tc.identities {
 				wantExec += " --identity " + id
-			}
-			if tc.config != "" {
-				wantExec += " --config " + tc.config
 			}
 			var execLines, writeLines []string
 			for _, line := range strings.Split(out, "\n") {
@@ -278,9 +274,6 @@ func TestPKIInstallTimerPathPolicy(t *testing.T) {
 			}
 			if !slices.Equal(execLines, []string{wantExec}) || !slices.Equal(writeLines, []string{tc.dir}) {
 				t.Fatalf("ExecStart %q, want %q; ReadWritePaths %q, want %q", execLines, wantExec, writeLines, tc.dir)
-			}
-			if tc.config != "" {
-				return
 			}
 			words := strings.Split(execLines[0], " ")
 			if words[0] != executable || words[1] != "pki" || words[2] != "renew" {
@@ -1004,5 +997,41 @@ func TestPKIInitRefusesEmptyValidity(t *testing.T) {
 			}
 			checkCert(t, crt, tc.days)
 		})
+	}
+}
+
+// systemd runs the ExecStart line that install-timer writes, so pki renew must
+// accept its arguments.
+func TestPKIInstallTimerExecStartParses(t *testing.T) {
+	t.Cleanup(func() { rootCmd() })
+	out, err := runCLI(t, "pki", "install-timer", "--dry-run", "--pki-dir", "/p", "--identity", "/a", "--identity", "/b")
+	if err != nil {
+		t.Fatalf("%v\n%s", err, out)
+	}
+	_, rest, _ := strings.Cut(out, "\nExecStart=")
+	line, _, _ := strings.Cut(rest, "\n")
+	_, args, ok := strings.Cut(line, " pki renew ")
+	if !ok {
+		t.Fatalf("ExecStart = %q, want a pki renew command", line)
+	}
+	renew := pkiRenewCmd()
+	if err := renew.ParseFlags(strings.Fields(args)); err != nil {
+		t.Fatalf("pki renew refuses %q: %v", args, err)
+	}
+	dir, _ := renew.Flags().GetString("pki-dir")
+	ids, _ := renew.Flags().GetStringSlice("identity")
+	if dir != "/p" || !slices.Equal(ids, []string{"/a", "/b"}) || renew.Flags().NArg() != 0 {
+		t.Errorf("pki-dir = %q, identity = %q, hostnames = %q", dir, ids, renew.Flags().Args())
+	}
+}
+
+// pki renew reads no config file, so install-timer must not accept one.
+func TestPKIInstallTimerRefusesConfig(t *testing.T) {
+	t.Cleanup(func() { rootCmd() })
+	for _, flag := range []string{"--config", "-c"} {
+		out, err := runCLI(t, "pki", "install-timer", "--dry-run", flag, "pki.yaml")
+		if err == nil || !strings.Contains(err.Error(), "unknown") || strings.Contains(out, "ExecStart=") {
+			t.Errorf("%s: error = %v, want an unknown flag and no unit\n%s", flag, err, out)
+		}
 	}
 }
