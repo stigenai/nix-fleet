@@ -311,7 +311,7 @@ func (s *Server) jsonResponse(w http.ResponseWriter, data any, status int) {
 		return
 	}
 	// The replies hold text from the hosts.
-	io.WriteString(w, ssh.CleanJSON(string(body))+"\n")
+	_, _ = io.WriteString(w, ssh.CleanJSON(string(body))+"\n")
 }
 
 func (s *Server) jsonError(w http.ResponseWriter, message string, status int) {
