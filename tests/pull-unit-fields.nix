@@ -118,7 +118,7 @@ mkCheck "pull-unit-fields" (
       statusPrefix + " --home-manager-path \"/home/a b/100%%h/$$USER/it's\\\"q\\\\\""
     ) (units (dotfilesPath "/home/a b/100%h/$USER/it's\"q\\"));
     "status preserves the empty argument before the verification flag" = hasLine (
-      statusPrefix + ''--home-manager-path "" --report-unchecked-health''
+      statusPrefix + " --home-manager-path \"\" --report-unchecked-health"
     ) (units (dotfilesPath "" // { verifyDeployment = true; }));
     "status uses the default arguments" = hasLine statusPrefix (units { });
     "timer uses the default interval" = hasLine "OnUnitInactiveSec=15min" (units { });
