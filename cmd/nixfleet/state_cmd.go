@@ -74,7 +74,7 @@ state anyway. Run with --dry-run first to see the drift report.`,
 			defer pool.Close()
 			stateMgr := state.NewManager()
 
-			adopted, skipped := 0, 0
+			adopted, skipped, failed := 0, 0, 0
 			for _, host := range hosts {
 				fmt.Printf("Host: %s (%s @ %s)\n", host.Name, host.Base, host.Addr)
 
@@ -88,7 +88,7 @@ state anyway. Run with --dry-run first to see the drift report.`,
 				closure, err := evaluator.BuildHost(ctx, host.Name, host.Base)
 				if err != nil {
 					fmt.Printf("  ERROR building config: %v\n\n", err)
-					skipped++
+					failed++
 					continue
 				}
 
@@ -96,7 +96,7 @@ state anyway. Run with --dry-run first to see the drift report.`,
 				declared, err := evaluator.EvalManagedFiles(ctx, host.Name)
 				if err != nil {
 					fmt.Printf("  ERROR evaluating files: %v\n\n", err)
-					skipped++
+					failed++
 					continue
 				}
 				expected, unreadable := expectedManagedFiles(declared)
@@ -108,14 +108,14 @@ state anyway. Run with --dry-run first to see the drift report.`,
 				client, err := pool.GetWithUser(ctx, host.Addr, host.SSHPort, host.SSHUser)
 				if err != nil {
 					fmt.Printf("  ERROR connecting: %v\n\n", err)
-					skipped++
+					failed++
 					continue
 				}
 
 				current, err := stateMgr.ReadState(ctx, client)
 				if err != nil {
 					fmt.Printf("  ERROR reading state: %v\n\n", err)
-					skipped++
+					failed++
 					continue
 				}
 
@@ -133,7 +133,7 @@ state anyway. Run with --dry-run first to see the drift report.`,
 				results, err := stateMgr.CheckDrift(ctx, client, expected)
 				if err != nil {
 					fmt.Printf("  ERROR checking drift: %v\n\n", err)
-					skipped++
+					failed++
 					continue
 				}
 				driftCount := 0
@@ -151,7 +151,7 @@ state anyway. Run with --dry-run first to see the drift report.`,
 				}
 				if driftCount > 0 && !force {
 					fmt.Printf("  REFUSED: host differs from declared config; resolve drift or re-run with --force\n\n")
-					skipped++
+					failed++
 					continue
 				}
 
@@ -170,14 +170,17 @@ state anyway. Run with --dry-run first to see the drift report.`,
 				current.DeploymentGeneration = current.CurrentGeneration
 				if err := stateMgr.WriteState(ctx, client, current); err != nil {
 					fmt.Printf("  ERROR writing state: %v\n\n", err)
-					skipped++
+					failed++
 					continue
 				}
 				fmt.Printf("  ADOPTED at generation %d\n\n", current.CurrentGeneration)
 				adopted++
 			}
 
-			fmt.Printf("Adopted %d host(s), skipped %d\n", adopted, skipped)
+			fmt.Printf("Adopted %d host(s), skipped %d, failed %d\n", adopted, skipped, failed)
+			if failed > 0 {
+				return fmt.Errorf("state adopt: %d host(s) failed", failed)
+			}
 			return nil
 		},
 	}

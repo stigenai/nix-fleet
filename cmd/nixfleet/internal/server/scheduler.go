@@ -275,7 +275,7 @@ func (s *Scheduler) runHealthCheck(ctx context.Context) {
 		status := result.Stdout
 		if status != "running\n" && status != "degraded\n" {
 			unhealthy++
-			log.Printf("Scheduler: health check %s - status: %s", host.Name, status)
+			log.Printf("Scheduler: health check %s - status: %s", host.Name, ssh.CleanText(status))
 		}
 
 		// Check reboot required

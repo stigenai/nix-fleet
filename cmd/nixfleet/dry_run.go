@@ -55,6 +55,11 @@ var dryRunCommands = map[string]bool{
 // refuseDryRun is the root PersistentPreRunE. A command must not set its own,
 // because cobra then skips this one.
 func refuseDryRun(cmd *cobra.Command, _ []string) error {
+	// A later error is not a command line error, so do not print the usage.
+	// cobra checks required flags and flag groups after this hook.
+	if cmd.ValidateRequiredFlags() == nil && cmd.ValidateFlagGroups() == nil {
+		cmd.SilenceUsage = true
+	}
 	if !dryRun {
 		return nil
 	}
