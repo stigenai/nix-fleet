@@ -421,7 +421,7 @@ in
               nixfleet.pullMode = {
                 enable = true;
                 repoURL = "unused";
-                repoPath = "fixture repo's $VALUE";
+                repoPath = "-fixture repo's $VALUE";
                 branch = "--upload-pack=fixture-main $VALUE";
                 retryFailedApply = false;
                 webhook = {
@@ -432,7 +432,7 @@ in
                 homeManager = {
                   enable = enabled;
                   user = "fixture user $VALUE";
-                  dotfilesPath = "fixture dotfiles' $VALUE";
+                  dotfilesPath = "-fixture dotfiles' $VALUE";
                   branch = "--upload-pack=fixture-dotfiles $VALUE";
                   sshKeyPath = "fixture ssh key' $VALUE";
                   configName = "fixture config $VALUE";
@@ -458,13 +458,13 @@ in
             "$HM_USER" "$HM_DOTFILES_PATH" "$HM_BRANCH" "$HM_SSH_KEY" "$HM_CONFIG_NAME"
         ' > actual
         diff -u - actual <<'EXPECTED'
-        fixture repo's $VALUE
+        -fixture repo's $VALUE
         fixture $VALUE
         --upload-pack=fixture-main $VALUE
         -fixture URL $VALUE
         fixture key $VALUE "quoted" $(printf sentinel) `printf sentinel`
         fixture user $VALUE
-        fixture dotfiles' $VALUE
+        -fixture dotfiles' $VALUE
         --upload-pack=fixture-dotfiles $VALUE
         fixture ssh key' $VALUE
         fixture config $VALUE
@@ -472,11 +472,12 @@ in
 
         export FIXTURE_ROOT="$PWD"
         export REPO_ROOT="$PWD"
-        mkdir -p bin "fixture repo's \$VALUE"
-        export DOTFILES="fixture dotfiles' \$VALUE"
+        # If a cd has no "--", the leading dash makes it fail.
+        mkdir -p -- bin "-fixture repo's \$VALUE"
+        export DOTFILES="-fixture dotfiles' \$VALUE"
         export KEY="fixture ssh key' \$VALUE"
-        mkdir -p "fixture repo's \$VALUE/$DOTFILES/.git"
-        touch "fixture repo's \$VALUE/$KEY"
+        mkdir -p -- "-fixture repo's \$VALUE/$DOTFILES/.git"
+        touch -- "-fixture repo's \$VALUE/$KEY"
         sed -e '/export PATH=/d' \
             -e "s|/var/log/nixfleet/pull.log|$PWD/pull.log|g" \
             -e "s|/var/run/nixfleet-pull.lock|$PWD/pull.lock|g" "$script" > pull
@@ -506,7 +507,7 @@ in
           printf '%s\n' "$2"
           exit
         fi
-        test "$PWD" = "$REPO_ROOT/fixture repo's \$VALUE"
+        test "$PWD" = "$REPO_ROOT/-fixture repo's \$VALUE"
         case "$1" in
           rev-parse) printf '%s\n' same ;;
           fetch)
