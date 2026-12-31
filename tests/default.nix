@@ -536,6 +536,9 @@ in
       set -eu
       [[ "$1" = -u && "$2" = 'fixture user $VALUE' ]]
       shift 2
+      if [[ "''${MISSING_DIR:-}" = yes && "$1" = bash ]]; then
+        set -- "''${@:1:5}" "$PWD/missing-dir" "''${@:7}"
+      fi
       VIA_SUDO=yes exec "$@"
       SH
       cat > bin/ssh <<'SH'
@@ -554,6 +557,7 @@ in
       cat > bin/nix <<'SH'
       #!/usr/bin/env bash
       set -eu
+      touch "$FIXTURE_ROOT/nix-called"
       [[ "''${PWD##*/}" = "$DOTFILES" && "$HOME" = '/home/fixture user $VALUE' ]]
       [[ "$#" = 6 && "$1 $2 $3 $4 $5" = 'run home-manager -- switch --flake' ]]
       [[ "$6" = '.#fixture config $VALUE' ]]
@@ -573,6 +577,11 @@ in
       test -f no-key/dotfiles-fetch-ok
       test -f no-key/switch-ok
       test "$(<no-key/chown-ok)" = x
+      test -f no-key/nix-called
+      mkdir missing
+      MISSING_DIR=yes FIXTURE_ROOT="$PWD/missing" PATH="$PWD/bin:$PATH" VALUE=expanded bash pull-no-key
+      test -f missing/chown-ok
+      test ! -e missing/nix-called
       mkdir unsigned
       sed -e '/export PATH=/d' \
           -e "s|/var/log/nixfleet/pull.log|$PWD/pull.log|g" \
