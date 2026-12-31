@@ -89,6 +89,7 @@ It provides Ansible-like UX for:
   - Rolling deployments with canary support`,
 		Version:           version,
 		PersistentPreRunE: refuseDryRun,
+		SilenceErrors:     true, // main() prints the error
 	}
 
 	// Global flags
@@ -1104,7 +1105,7 @@ func resolveKairosRollbackTarget(ks *state.KairosState, allowMutable bool) (stri
 	prevImg := strings.TrimSpace(ks.PreviousImage)
 	prevDigest := strings.TrimSpace(ks.PreviousDigest)
 	if prevImg == "" {
-		return "", fmt.Errorf("previous Kairos digest %s has no recorded image repository (pass --to <image@sha256:...>)", prevDigest)
+		return "", fmt.Errorf("previous Kairos digest %s has no recorded image repository (pass --to <image@sha256:...>)", ssh.CleanText(prevDigest))
 	}
 
 	if _, _, err := osupdate.ValidateKairosImageRef(prevImg, false); err == nil {
@@ -1776,6 +1777,7 @@ Always serial — one host at a time — to protect shared services.`,
 					continue
 				}
 				ok, got, err := updater.VerifyRelease(ctx, client, wantVer)
+				got = ssh.CleanText(got) // only the messages below use it
 				switch {
 				case err != nil:
 					fmt.Printf("  verification failed: %v\n", err)
@@ -3207,7 +3209,7 @@ a full re-apply is recommended as file contents come from the Nix store.`,
 					// Fix permissions
 					if r.Status == state.DriftStatusPermissionsChanged {
 						if err := stateMgr.FixDrift(ctx, client, r, nil); err != nil {
-							fmt.Printf("%s: failed to fix %s - %v\n", host.Name, r.Path, err)
+							fmt.Printf("%s: failed to fix %s - %v\n", host.Name, ssh.CleanText(r.Path), err)
 							failed++
 							unresolved = append(unresolved, r.Path)
 							continue
@@ -5891,7 +5893,7 @@ Examples:
 			if result.ExitCode != 0 {
 				errMsg := strings.TrimSpace(result.Stderr)
 				if errMsg == "" {
-					errMsg = strings.TrimSpace(result.Stdout)
+					errMsg = strings.TrimSpace(ssh.CleanText(result.Stdout))
 				}
 				return fmt.Errorf("fetching kubeconfig: %s", errMsg)
 			}
@@ -6148,7 +6150,7 @@ spec:
 				if initResult.ExitCode != 0 {
 					errMsg := strings.TrimSpace(initResult.Stderr)
 					if errMsg == "" {
-						errMsg = strings.TrimSpace(initResult.Stdout)
+						errMsg = strings.TrimSpace(ssh.CleanText(initResult.Stdout))
 					}
 					return fmt.Errorf("bootstrapping k0s: %s", errMsg)
 				}
@@ -6838,7 +6840,7 @@ Examples:
 				describeCmd := fmt.Sprintf("sudo k0s kubectl describe clusterissuer -- %s", issuer)
 				detail := ""
 				if result, err := client.Exec(ctx, describeCmd); err == nil && result != nil {
-					detail = result.Stdout
+					detail = ssh.CleanText(result.Stdout)
 				}
 				return fmt.Errorf("ClusterIssuer not ready after 30s:\n%s", detail)
 			}

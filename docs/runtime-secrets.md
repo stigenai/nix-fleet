@@ -74,7 +74,10 @@ The signer reads the key at notification time and accepts payload bytes on
 stdin. Only the path and HMAC signature appear in arguments. Missing/empty keys
 or a missing signer fail the notification without sending an unsigned fallback.
 Key bytes are used verbatim: do not add a trailing newline unless it is part of
-the receiver's key. Legacy inline mode remains unchanged.
+the receiver's key.
+
+In legacy inline mode, the pull script keeps the key out of process arguments on
+the host. The key stays readable in the pull script and in the Nix store.
 
 Prior public artifacts are not removed by switching options. Owners must
 separately assess any previously exposed credentials and coordinate cleanup or
