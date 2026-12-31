@@ -263,8 +263,11 @@ func TestPullScriptPassesValuesLiterally(t *testing.T) {
 			if n := strings.Count(got["rec git"], fetch); n != 2 {
 				t.Errorf("git got %d fetch calls with %q, want 2: %q", n, fetch, got["rec git"])
 			}
-			if tt.secret != "" && !strings.Contains(got["rec openssl"], args("-hmac", tt.secret)) {
-				t.Errorf("openssl got %q", got["rec openssl"])
+			if openssl := got["rec openssl"]; tt.secret != "" && (!strings.Contains(openssl, args("dgst", "-sha256")) || strings.Contains(openssl, tt.secret)) {
+				t.Errorf("openssl got %q", openssl)
+			}
+			if tt.secret == "" && strings.Contains(got["rec curl"], "X-NixFleet-Signature") {
+				t.Errorf("curl got a signature without a secret: %q", got["rec curl"])
 			}
 			wantSSH := ""
 			if tt.keyExists {
