@@ -257,7 +257,7 @@ func (u *Updater) ScheduleReboot(ctx context.Context, client Execer, delay time.
 	}
 
 	if result.ExitCode != 0 {
-		return fmt.Errorf("reboot not scheduled: %s", strings.TrimSpace(result.Stdout+result.Stderr))
+		return fmt.Errorf("reboot not scheduled: %s", strings.TrimSpace(ssh.CleanText(result.Stdout+result.Stderr)))
 	}
 
 	return nil

@@ -11,6 +11,8 @@ import (
 	"path/filepath"
 	"strings"
 	"time"
+	"unicode"
+	"unicode/utf8"
 )
 
 // Store manages PKI files in the secrets directory
@@ -173,11 +175,12 @@ func (s *Store) GetChainCertPath() string {
 	return filepath.Join(s.baseDir, "ca", "chain.crt")
 }
 
-// CheckPathName refuses a host or certificate name that is not one path element.
+// CheckPathName requires one path element with printable UTF-8 characters.
 // field names the value in the error.
 func CheckPathName(field, name string) error {
-	if !filepath.IsLocal(name) || name == "." || strings.ContainsAny(name, "/\\\x00") {
-		return fmt.Errorf("invalid %s %q: it must be one path element", field, name)
+	if !filepath.IsLocal(name) || name == "." || strings.ContainsAny(name, "/\\") ||
+		!utf8.ValidString(name) || strings.ContainsFunc(name, func(r rune) bool { return !unicode.IsPrint(r) }) {
+		return fmt.Errorf("invalid %s %q: it must be one path element of printable characters", field, name)
 	}
 	return nil
 }

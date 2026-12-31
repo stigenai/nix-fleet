@@ -4,7 +4,18 @@ import (
 	"context"
 	"fmt"
 	"strings"
+
+	"github.com/nixfleet/nixfleet/internal/ssh"
 )
+
+// quoteAll returns each package as one literal shell word, joined by spaces.
+func quoteAll(packages []string) string {
+	words := make([]string, len(packages))
+	for i, p := range packages {
+		words[i] = ssh.ShellQuote(p)
+	}
+	return strings.Join(words, " ")
+}
 
 // HoldPackages marks packages as held (won't be upgraded)
 func (u *Updater) HoldPackages(ctx context.Context, client Execer, packages []string) error {
@@ -12,8 +23,8 @@ func (u *Updater) HoldPackages(ctx context.Context, client Execer, packages []st
 		return nil
 	}
 
-	// apt-mark hold package1 package2 ...
-	cmd := fmt.Sprintf("apt-mark hold %s", strings.Join(packages, " "))
+	// apt-mark hold -- package1 package2 ...
+	cmd := fmt.Sprintf("apt-mark hold -- %s", quoteAll(packages))
 	result, err := client.ExecSudo(ctx, cmd)
 	if err != nil {
 		return fmt.Errorf("failed to hold packages: %w", err)
@@ -32,7 +43,7 @@ func (u *Updater) UnholdPackages(ctx context.Context, client Execer, packages []
 		return nil
 	}
 
-	cmd := fmt.Sprintf("apt-mark unhold %s", strings.Join(packages, " "))
+	cmd := fmt.Sprintf("apt-mark unhold -- %s", quoteAll(packages))
 	result, err := client.ExecSudo(ctx, cmd)
 	if err != nil {
 		return fmt.Errorf("failed to unhold packages: %w", err)

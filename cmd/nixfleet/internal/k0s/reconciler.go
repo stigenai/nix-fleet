@@ -284,11 +284,14 @@ func (r *Reconciler) deleteHelmChart(ctx context.Context, client state.Execer, c
 	}
 
 	// Delete the k0s Chart CR
-	_, err = client.ExecSudo(ctx, fmt.Sprintf(
+	chartResult, err := client.ExecSudo(ctx, fmt.Sprintf(
 		"%s kubectl delete chart k0s-addon-chart-%s -n kube-system --ignore-not-found",
 		K0sPath, chartName))
 	if err != nil {
 		return fmt.Errorf("deleting chart CR: %w", err)
+	}
+	if execExitCode(chartResult) != 0 {
+		return fmt.Errorf("deleting chart CR: kubectl exit %d: %s", execExitCode(chartResult), strings.TrimSpace(execStderr(chartResult)))
 	}
 
 	// Delete namespace if it's empty (and not kube-system)
@@ -301,10 +304,14 @@ func (r *Reconciler) deleteHelmChart(ctx context.Context, client state.Execer, c
 			return nil
 		}
 		if empty {
-			if _, err := client.ExecSudo(ctx, fmt.Sprintf(
+			result, err := client.ExecSudo(ctx, fmt.Sprintf(
 				"%s kubectl delete namespace %s --ignore-not-found",
-				K0sPath, namespace)); err != nil {
+				K0sPath, namespace))
+			if err != nil {
 				return fmt.Errorf("deleting namespace %s: %w", namespace, err)
+			}
+			if execExitCode(result) != 0 {
+				return fmt.Errorf("deleting namespace %s: kubectl exit %d: %s", namespace, execExitCode(result), strings.TrimSpace(execStderr(result)))
 			}
 		}
 	}
