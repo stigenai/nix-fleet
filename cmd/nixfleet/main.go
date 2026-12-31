@@ -3637,7 +3637,7 @@ With home-manager:
 	cmd.Flags().BoolVar(&retryFailedApply, "retry-failed-apply", false, "Track successful commits and retry initial or failed activations")
 	cmd.Flags().BoolVar(&applyOnBoot, "apply-on-boot", true, "Apply configuration on boot")
 	cmd.Flags().StringVar(&webhookURL, "webhook-url", "", "Webhook URL for status notifications")
-	cmd.Flags().StringVar(&webhookSecret, "webhook-secret", "", "Legacy inline webhook secret (public in installed script)")
+	cmd.Flags().StringVar(&webhookSecret, "webhook-secret", "", "Legacy inline webhook secret (stored in the root-only script)")
 	cmd.Flags().StringVar(&webhookSecretFile, "webhook-secret-file", "", "Absolute path to a root-only key on each target host (requires updated nixfleet signer)")
 	cmd.MarkFlagsMutuallyExclusive("webhook-secret", "webhook-secret-file")
 
