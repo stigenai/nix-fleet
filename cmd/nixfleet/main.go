@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/json"
 	"fmt"
+	"net"
 	"os"
 	"os/exec"
 	"os/signal"
@@ -6088,7 +6089,11 @@ Example:
 				return fmt.Errorf("failed to get host IP address: %w", remoteErr(ipResult, err))
 			}
 			hostIP := strings.TrimSpace(ipResult.Stdout)
-			printRemote("  Host IP: %s\n", hostIP)
+			// The endpoint, the SAN list and the generated files all use this value.
+			if net.ParseIP(hostIP) == nil {
+				return fmt.Errorf("host IP address is not valid: %q", hostIP)
+			}
+			fmt.Printf("  Host IP: %s\n", hostIP)
 
 			// Build SANs list (include both hostname and IP)
 			allSANs := append([]string{host.Addr, host.Name, hostIP}, apiSANs...)
