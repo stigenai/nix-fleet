@@ -32,6 +32,13 @@ let
   };
   bindAddress = value: { statusServer.bindAddress = value; };
   hasLine = line: text: lib.elem line (lib.splitString "\n" text);
+  ascii = map (
+    code: builtins.fromJSON ''"\u00${lib.fixedWidthString 2 "0" (lib.toHexString code)}"''
+  ) (lib.range 1 127);
+  acceptedChars = settings: lib.concatStrings (lib.filter (char: accepts (settings char)) ascii);
+  digits = "0123456789";
+  upper = "ABCDEFGHIJKLMNOPQRSTUVWXYZ";
+  lower = "abcdefghijklmnopqrstuvwxyz";
   statusPrefix = "ExecStart=/usr/local/bin/nixfleet node-status --port 9100 --bind 0.0.0.0";
 in
 mkCheck "pull-unit-fields" (
@@ -137,6 +144,19 @@ mkCheck "pull-unit-fields" (
     "é"
   ]
   // {
+    "interval accepts no added last character" = acceptedChars (char: interval "5m${char}") == "";
+    "interval accepts only a digit before a pair" =
+      acceptedChars (char: interval "${char}5m") == "123456789";
+    "interval accepts only a space or a digit between pairs" =
+      acceptedChars (char: interval "5m${char}5m") == " 123456789";
+    "dotfilesPath accepts each character that is not a control character" =
+      acceptedChars (char: dotfilesPath "/a${char}b") == lib.concatStrings (lib.sublist 31 95 ascii);
+    "bindAddress accepts only a letter or a digit first" =
+      acceptedChars (char: bindAddress "${char}a") == digits + upper + lower;
+    "bindAddress accepts only host name characters after the first" =
+      acceptedChars (char: bindAddress "a${char}") == "-." + digits + upper + "_" + lower;
+    "bindAddress accepts only IPv6 characters in brackets" =
+      acceptedChars (char: bindAddress "[:${char}:]") == "." + digits + ":ABCDEFabcdef";
     "status preserves a literal dotfiles path" = hasLine (
       statusPrefix + " --home-manager-path \"/home/a b/100%%h/$$USER/it's\\\"q\\\\\""
     ) (units (dotfilesPath "/home/a b/100%h/$USER/it's\"q\\"));
