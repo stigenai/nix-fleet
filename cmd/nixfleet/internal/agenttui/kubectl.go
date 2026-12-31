@@ -111,11 +111,12 @@ func GetPods(ctx context.Context, client *ssh.Client) ([]PodInfo, error) {
 	}
 
 	var pods []PodInfo
-	decoder := json.NewDecoder(strings.NewReader(result.Stdout))
+	decoder := json.NewDecoder(strings.NewReader(ssh.CleanJSON(result.Stdout)))
 	for decoder.More() {
 		var podList kubectlPodList
+		// The decoder stays on bad input, so a retry never ends.
 		if err := decoder.Decode(&podList); err != nil {
-			continue
+			break
 		}
 		for _, p := range podList.Items {
 			pod := PodInfo{
@@ -171,7 +172,7 @@ func GetGatewayHealth(ctx context.Context, client *ssh.Client, namespace, podNam
 	health := &GatewayHealth{Namespace: namespace}
 
 	// Try to parse as JSON
-	output := strings.TrimSpace(result.Stdout)
+	output := strings.TrimSpace(ssh.CleanJSON(result.Stdout))
 	if output == "" {
 		health.Error = "empty response"
 		return health, nil
@@ -261,7 +262,7 @@ func GetGatewayStatus(ctx context.Context, client *ssh.Client, namespace, podNam
 	if err != nil {
 		return fmt.Sprintf("Error: %v", err), nil
 	}
-	return result.Stdout, nil
+	return ssh.CleanText(result.Stdout), nil
 }
 
 // GetLogs fetches the last N lines of pod logs (fallback/supplementary view).
@@ -271,7 +272,7 @@ func GetLogs(ctx context.Context, client *ssh.Client, namespace, podName string,
 	if err != nil {
 		return "", fmt.Errorf("kubectl logs: %w", err)
 	}
-	return result.Stdout, nil
+	return ssh.CleanText(result.Stdout), nil
 }
 
 // formatAge formats a duration into a human-readable age string.
