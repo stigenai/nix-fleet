@@ -7,6 +7,7 @@ import (
 	"crypto/tls"
 	"encoding/json"
 	"fmt"
+	"io"
 	"log"
 	"net"
 	"net/http"
@@ -305,7 +306,12 @@ func (s *Server) Close() error {
 func (s *Server) jsonResponse(w http.ResponseWriter, data any, status int) {
 	w.Header().Set("Content-Type", "application/json")
 	w.WriteHeader(status)
-	json.NewEncoder(w).Encode(data)
+	body, err := json.Marshal(data)
+	if err != nil {
+		return
+	}
+	// The replies hold text from the hosts.
+	_, _ = io.WriteString(w, ssh.CleanJSON(string(body))+"\n")
 }
 
 func (s *Server) jsonError(w http.ResponseWriter, message string, status int) {
