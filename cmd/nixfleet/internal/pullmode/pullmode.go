@@ -15,6 +15,7 @@ import (
 	"time"
 
 	"github.com/nixfleet/nixfleet/internal/hostlock"
+	"github.com/nixfleet/nixfleet/internal/pki"
 	"github.com/nixfleet/nixfleet/internal/ssh"
 )
 
@@ -334,17 +335,15 @@ func (i *Installer) installPullScript(ctx context.Context, client stdinExecer, c
 		return err
 	}
 
-	// The script embeds WEBHOOK_SECRET, so it goes over stdin, not argv.
-	if err := writeRemoteFile(ctx, client, []byte(script), "/usr/local/bin/nixfleet-pull", "0755"); err != nil {
+	if err := pki.DeployFileContent(ctx, client, []byte(script), "/usr/local/bin/nixfleet-pull", "0700"); err != nil {
 		return fmt.Errorf("failed to install script: %w", err)
 	}
 
 	return nil
 }
 
-// writeRemoteFile lands data at dest with mode, streaming the content over
-// stdin: argv is readable by every user on the remote host via /proc, and
-// these files carry secrets. umask closes the window before the chmod.
+// writeRemoteFile writes data from stdin and sets the destination mode.
+// The umask limits access to new files until chmod sets the mode.
 func writeRemoteFile(ctx context.Context, client stdinExecer, data []byte, dest, mode string) error {
 	result, err := client.ExecSudoStdin(ctx, writeRemoteFileCommand(dest, mode), data)
 	if err != nil {
