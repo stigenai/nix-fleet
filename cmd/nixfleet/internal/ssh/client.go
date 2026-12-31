@@ -388,7 +388,7 @@ func (c *Client) exec(ctx context.Context, cmd string, stdin []byte) (result *Ex
 
 	return &ExecResult{
 		Stdout:   string(out.stdout),
-		Stderr:   CleanText(string(out.stderr)),
+		Stderr:   string(out.stderr),
 		ExitCode: exitCode,
 	}, nil
 }
