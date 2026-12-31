@@ -682,17 +682,32 @@ func (s *Server) handleDriftFix(w http.ResponseWriter, r *http.Request) {
 
 	fixed := 0
 	failures := []map[string]string{} // not nil: clients get [], not null
+	var unresolved []string
 	for _, result := range results {
+		if !result.HasDrift() {
+			continue
+		}
 		if result.Status == state.DriftStatusPermissionsChanged {
 			if err := s.stateMgr.FixDrift(ctx, client, result, nil); err != nil {
 				failures = append(failures, map[string]string{"path": result.Path, "error": err.Error()})
 			} else {
 				fixed++
+				continue
 			}
 		}
+		unresolved = append(unresolved, result.Path)
 	}
 	// CheckDrift reads a map, so its order is random.
 	slices.SortFunc(failures, func(a, b map[string]string) int { return strings.Compare(a["path"], b["path"]) })
+	slices.Sort(unresolved)
+
+	// Save the drift that stays, as `nixfleet drift fix` does.
+	hostState.DriftDetected = len(unresolved) > 0
+	hostState.DriftFiles = unresolved
+	hostState.LastDriftCheck = time.Now()
+	if err := s.stateMgr.WriteState(ctx, client, hostState); err != nil {
+		failures = append(failures, map[string]string{"path": state.StatePath, "error": "failed to save state: " + err.Error()})
+	}
 
 	s.jsonResponse(w, map[string]any{
 		"fixed":    fixed,

@@ -146,7 +146,7 @@ POST /api/apply                       # Apply to the whole fleet
 
 GET  /api/drift                       # Drift status
 POST /api/drift/check                 # Re-check drift (?host=)
-POST /api/drift/fix                   # Fix drift (?host=); "failures" lists failed repairs
+POST /api/drift/fix                   # Fix drift (?host=); "failures" lists failed repairs and a failed state save
 
 GET  /api/jobs                        # List async jobs
 GET  /api/jobs/{id}                   # Get one job
