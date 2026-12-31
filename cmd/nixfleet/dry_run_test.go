@@ -127,9 +127,10 @@ func fakeHost(t *testing.T, fail ...string) (string, func() []string) {
 					if reply == dropReply {
 						return
 					}
-					failed := reply == failReply
+					stderr, failed := strings.CutPrefix(reply, failReply)
 					if failed {
 						reply = ""
+						_, _ = io.WriteString(channel.Stderr(), stderr)
 					}
 					_, _ = io.WriteString(channel, reply)
 					var status uint32
@@ -186,7 +187,7 @@ func fakeHost(t *testing.T, fail ...string) (string, func() []string) {
 // dropReply closes the channel with no exit status: a transport failure.
 const dropReply = "\x00drop"
 
-// failReply prints nothing and exits 1.
+// failReply prints nothing on stdout and exits 1. Text after it goes to stderr.
 const failReply = "\x00fail"
 
 // fakeReplies holds {command part, reply} pairs that replace fakeReply.
