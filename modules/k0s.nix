@@ -12,9 +12,16 @@
 # `k0s token create --role=worker`). Already-joined nodes don't need a valid
 # token to restart (the kubelet uses its certs under /var/lib/k0s), so changing
 # the cap on existing workers is safe.
-{ config, lib, ... }:
+{
+  config,
+  lib,
+  pkgs,
+  ...
+}:
 let
   cfg = config.nixfleet.k0s.worker;
+  systemdExecArg =
+    (import "${pkgs.path}/nixos/lib/utils.nix" { inherit lib config pkgs; }).escapeSystemdExecArg;
   kubeletExtraArgs = lib.concatStringsSep " " (
     [
       "--system-reserved=memory=${cfg.systemReservedMemory}"
@@ -33,19 +40,19 @@ in
     enable = lib.mkEnableOption "k0s worker node (declaratively managed by nixfleet)";
 
     version = lib.mkOption {
-      type = lib.types.str;
+      type = lib.types.strMatching "[^[:cntrl:]]*";
       default = "v1.36.4+k0s.1";
       description = "k0s version installed at /usr/local/bin/k0s (downloaded if missing/mismatched).";
     };
 
     tokenPath = lib.mkOption {
-      type = lib.types.str;
+      type = lib.types.strMatching "[^[:cntrl:]]*";
       default = "/etc/k0s/worker-join-token";
       description = "Path to the worker join token (only consulted on the initial join).";
     };
 
     systemReservedMemory = lib.mkOption {
-      type = lib.types.str;
+      type = lib.types.strMatching "[^[:cntrl:]]*";
       default = "78Gi";
       example = "78Gi";
       description = ''
@@ -58,7 +65,7 @@ in
     };
 
     extraKubeletArgs = lib.mkOption {
-      type = lib.types.listOf lib.types.str;
+      type = lib.types.listOf (lib.types.strMatching "[^[:cntrl:]]*");
       default = [ ];
       example = [ "--max-pods=200" ];
       description = "Additional kubelet args appended after --system-reserved.";
@@ -102,7 +109,7 @@ in
         [Service]
         StartLimitInterval=5
         StartLimitBurst=10
-        ExecStart=/usr/local/bin/k0s worker --kubelet-extra-args="${kubeletExtraArgs}" --token-file=${cfg.tokenPath}
+        ExecStart=/usr/local/bin/k0s worker ${systemdExecArg "--kubelet-extra-args=${kubeletExtraArgs}"} ${systemdExecArg "--token-file=${cfg.tokenPath}"}
         RestartSec=10
         Delegate=yes
         KillMode=process

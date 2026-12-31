@@ -1082,7 +1082,7 @@ in
     # dolt itself creates under dataDir (each dolt database), which Step 4's
     # top-level chown does not reach.
     "dolt-server.service still repairs ownership on start" =
-      occursBefore doltServerUnit "ExecStartPre=+/bin/chown -R dolt:dolt /srv/dolt"
+      occursBefore doltServerUnit "ExecStartPre=+/bin/chown -R \"dolt:dolt\" \"/srv/dolt\""
         "sql-server --config /etc/dolt/server.yaml";
   };
 

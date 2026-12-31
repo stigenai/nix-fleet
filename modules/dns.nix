@@ -296,7 +296,7 @@ in
       };
 
       updateSchedule = lib.mkOption {
-        type = lib.types.str;
+        type = lib.types.strMatching "[^[:cntrl:]]*";
         default = "*-*-* 04:00:00";
         description = "OnCalendar schedule for blocklist updates";
       };

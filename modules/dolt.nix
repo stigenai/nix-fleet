@@ -76,6 +76,8 @@ let
   '';
   systemdExecArg =
     (import "${pkgs.path}/nixos/lib/utils.nix" { inherit lib config pkgs; }).escapeSystemdExecArg;
+  # For list directives such as ReadWritePaths=. systemd expands % but not $ there.
+  systemdPath = path: builtins.toJSON (lib.replaceStrings [ "%" ] [ "%%" ] path);
   serverConfig =
     if cfg.serverConfigFile != null then
       systemdExecArg cfg.serverConfigFile
@@ -95,19 +97,19 @@ in
     };
 
     user = lib.mkOption {
-      type = lib.types.str;
+      type = lib.types.strMatching "[^[:cntrl:]]*";
       default = "dolt";
       description = "Unix user the dolt server runs as";
     };
 
     group = lib.mkOption {
-      type = lib.types.str;
+      type = lib.types.strMatching "[^[:cntrl:]]*";
       default = "dolt";
       description = "Unix group the dolt server runs as";
     };
 
     dataDir = lib.mkOption {
-      type = lib.types.str;
+      type = lib.types.strMatching "[^[:cntrl:]]*";
       default = "/srv/dolt";
       description = ''
         Directory holding dolt databases. Each subdirectory is a separate
@@ -159,7 +161,7 @@ in
     };
 
     serverConfigFile = lib.mkOption {
-      type = lib.types.nullOr lib.types.str;
+      type = lib.types.nullOr (lib.types.strMatching "[^[:cntrl:]]*");
       default = null;
       description = ''
         Absolute runtime path to a complete Dolt server YAML configuration,
@@ -285,12 +287,12 @@ in
           Type=simple
           User=${cfg.user}
           Group=${cfg.group}
-          WorkingDirectory=${cfg.dataDir}
+          WorkingDirectory=${lib.replaceStrings [ "%" ] [ "%%" ] cfg.dataDir}
           # ExecStartPre runs as root (+ prefix). It repairs ownership of
           # subdirectories under dataDir, one per dolt database, that the
           # directories step's top-level chown does not reach. The top-level
           # directory itself is already dolt:dolt (see modules/dolt.nix).
-          ExecStartPre=+/bin/chown -R ${cfg.user}:${cfg.group} ${cfg.dataDir}
+          ExecStartPre=+/bin/chown -R ${systemdExecArg "${cfg.user}:${cfg.group}"} ${systemdExecArg cfg.dataDir}
           # Ensure remotesapi grants exist (see grantScript). Runs as ${cfg.user}
           # (no + prefix); server isn't started yet, so the offline `dolt sql`
           # writes privileges.db without a lock conflict.
@@ -304,7 +306,7 @@ in
           ProtectSystem=strict
           ProtectHome=true
           PrivateTmp=true
-          ReadWritePaths=${cfg.dataDir}
+          ReadWritePaths=${systemdPath cfg.dataDir}
 
           [Install]
           WantedBy=multi-user.target
