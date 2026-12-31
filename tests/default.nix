@@ -397,6 +397,10 @@ in
     inherit pkgs mkNixFleetConfiguration;
   };
 
+  pull-unit-fields = import ./pull-unit-fields.nix {
+    inherit lib mkCheck ubuntuConfig;
+  };
+
   juicefs-private-headers = import ./juicefs-headers.nix {
     inherit pkgs lib mkNixFleetConfiguration;
   };

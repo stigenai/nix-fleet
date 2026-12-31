@@ -515,9 +515,11 @@ let
   '';
 
   # Generate status server systemd service
-  homeManagerFlag = lib.optionalString pullCfg.homeManager.enable " --home-manager-path ${pullCfg.homeManager.dotfilesPath}";
   statusExecArg =
     (import "${pkgs.path}/nixos/lib/utils.nix" { inherit lib config pkgs; }).escapeSystemdExecArg;
+  homeManagerFlag = optionalString pullCfg.homeManager.enable (
+    " --home-manager-path ${statusExecArg pullCfg.homeManager.dotfilesPath}"
+  );
   statusSecurityFlags =
     optionalString (
       pullCfg.statusServer.apiTokenFile != null

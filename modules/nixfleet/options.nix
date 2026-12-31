@@ -540,9 +540,19 @@ in
       };
 
       interval = mkOption {
-        type = types.str;
+        type =
+          let
+            number = "[1-9][0-9]{0,5}";
+            pair = "${number} ?(s|sec|second|seconds|m|min|minute|minutes|h|hr|hour|hours|d|day|days|w|week|weeks)";
+          in
+          types.strMatching "${number}|${pair}( ?${pair})*";
         default = "15min";
-        description = "Pull interval (systemd timer format)";
+        description = ''
+          Pull interval in seconds or as one or more number and unit pairs.
+          Each number must have one to six digits and start with a nonzero digit.
+          Use seconds, minutes, hours, days or weeks, or their systemd abbreviations.
+          One space is optional between a number and its unit and between pairs.
+        '';
       };
 
       retryFailedApply = mkOption {
@@ -602,9 +612,9 @@ in
         };
 
         dotfilesPath = mkOption {
-          type = types.str;
+          type = types.strMatching "[^[:cntrl:]]*";
           default = "";
-          description = "Path to dotfiles repository on the host";
+          description = "Path to the dotfiles repository on the host. Control characters are invalid.";
         };
 
         branch = mkOption {
@@ -654,9 +664,14 @@ in
         };
 
         bindAddress = mkOption {
-          type = types.str;
+          type = types.strMatching "[A-Za-z0-9][A-Za-z0-9._-]*|\\[[0-9A-Fa-f:.]+]";
           default = "0.0.0.0";
-          description = "Address to bind the status server to";
+          description = ''
+            Bind address for the status server.
+            For a host name or IPv4 address, start with an ASCII letter or digit.
+            Use only ASCII letters, digits, periods, underscores and hyphens.
+            Put IPv6 addresses in brackets. IPv6 zone identifiers are invalid.
+          '';
         };
       };
     };
