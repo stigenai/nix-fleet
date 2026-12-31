@@ -3,9 +3,15 @@ package main
 import (
 	"bytes"
 	"context"
+	"crypto/ecdsa"
+	"crypto/elliptic"
+	"crypto/rand"
+	"crypto/tls"
+	"crypto/x509"
 	"encoding/json"
 	"encoding/pem"
 	"io"
+	"math/big"
 	"net"
 	"net/http"
 	"net/http/httptest"
@@ -15,7 +21,11 @@ import (
 	"slices"
 	"strconv"
 	"strings"
+	"sync"
+	"sync/atomic"
 	"testing"
+	"time"
+	"unicode"
 
 	"github.com/nixfleet/nixfleet/internal/synology"
 )
@@ -280,6 +290,193 @@ func TestSynologyGetReadOnly(t *testing.T) {
 				if got := query[k]; !slices.Equal(got, []string{v}) {
 					t.Fatalf("param %s = %q, want %q", k, got, v)
 				}
+			}
+		})
+	}
+}
+
+func TestSynologyTextIsPrintable(t *testing.T) {
+	const (
+		bad  = "z\x1b(2J\r\x7f\u009b\nforged"
+		want = `z\x1b[2J\r\x7f\u009b\nforged`
+	)
+	var mu sync.Mutex
+	var getData string
+	var failWrites bool
+	var sent []string
+	js := func(v any) string { b, _ := json.Marshal(v); return string(b) }
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		mu.Lock()
+		defer mu.Unlock()
+		data := "{}"
+		switch r.FormValue("api") + " " + r.FormValue("method") {
+		case "SYNO.API.Auth login":
+			data = `{"sid":"s"}`
+		case "SYNO.Core.ISCSI.LUN list":
+			data = js(map[string]any{"luns": []any{
+				map[string]any{"name": "grow", "uuid": bad, "size": 1},
+				map[string]any{"name": bad, "uuid": bad, "size": 1, "type": bad, "location": bad},
+			}})
+		case "SYNO.Core.Share list":
+			data = js(map[string]any{"shares": []any{map[string]any{"name": bad, "vol_path": bad}}})
+		case "SYNO.Core.FileServ.NFS.SharePrivilege load":
+			sent = append(sent, r.FormValue("share_name"))
+			data = js(map[string]any{"rule": []any{map[string]any{"client": bad, "privilege": bad}}})
+		case "SYNO.Core.ISCSI.LUN set", "SYNO.Core.ISCSI.LUN safe_delete":
+			sent = append(sent, r.FormValue("uuid"))
+			if failWrites {
+				_, _ = io.WriteString(w, `{"success":false,"error":{"code":105}}`)
+				return
+			}
+		case "SYNO.T get":
+			data = getData
+		}
+		_, _ = io.WriteString(w, `{"success":true,"data":`+data+"}")
+	}))
+	defer srv.Close()
+	dir := t.TempDir()
+	if err := os.WriteFile(filepath.Join(dir, "nix"), []byte("#!/bin/sh\nprintf '%s\\n' \"$DSM_TEST_CONFIG\"\n"), 0700); err != nil {
+		t.Fatal(err)
+	}
+	t.Setenv("PATH", dir)
+	t.Setenv("SYNOLOGY_PASSWORD", "test-password")
+	t.Cleanup(func() { rootCmd() })
+	run := func(t *testing.T, cfg synology.Config, addr string, args ...string) (string, string, error) {
+		t.Helper()
+		host, port, _ := net.SplitHostPort(addr)
+		cfg.Enable, cfg.Host = true, host
+		cfg.Port, _ = strconv.Atoi(port)
+		t.Setenv("DSM_TEST_CONFIG", js(cfg))
+		stderr := os.Stderr
+		f, err := os.Create(filepath.Join(t.TempDir(), "stderr"))
+		if err != nil {
+			t.Fatal(err)
+		}
+		defer f.Close()
+		os.Stderr = f
+		defer func() { os.Stderr = stderr }()
+		mu.Lock()
+		sent = nil
+		mu.Unlock()
+		out, runErr := runCLI(t, append([]string{"-f", dir, "synology"}, args...)...)
+		errOut, err := os.ReadFile(f.Name())
+		if err != nil {
+			t.Fatal(err)
+		}
+		all := out + string(errOut)
+		if runErr != nil {
+			all += runErr.Error()
+		}
+		if i := strings.IndexFunc(all, func(r rune) bool { return unicode.IsControl(r) && r != '\n' && r != '\t' }); i >= 0 {
+			t.Errorf("control character at %d in %q", i, all)
+		}
+		if strings.Contains(all, "\nforged") {
+			t.Errorf("a device newline starts a row: %q", all)
+		}
+		return out, string(errOut), runErr
+	}
+	count := func(t *testing.T, s string, n int) {
+		t.Helper()
+		if got := strings.Count(s, want); got != n {
+			t.Errorf("escaped text %d times, want %d:\n%s", got, n, s)
+		}
+	}
+	lun := synology.Config{ISCSILUNs: []synology.LUN{{Name: "grow", Size: "1G"}}}
+
+	t.Run("status", func(t *testing.T) {
+		out, _, err := run(t, lun, srv.Listener.Addr().String(), "status", "nas")
+		if err != nil {
+			t.Fatal(err)
+		}
+		count(t, out, 7)
+		mu.Lock()
+		defer mu.Unlock()
+		if !slices.Equal(sent, []string{bad}) {
+			t.Errorf("sent = %q", sent)
+		}
+	})
+	for _, fail := range []bool{false, true} {
+		t.Run("reconcile fail="+strconv.FormatBool(fail), func(t *testing.T) {
+			mu.Lock()
+			failWrites = fail
+			mu.Unlock()
+			out, errOut, err := run(t, lun, srv.Listener.Addr().String(), "reconcile", "nas", "--apply", "--prune", "--allow-resize")
+			if (err != nil) != fail {
+				t.Fatal(err)
+			}
+			if fail {
+				count(t, out, 1)
+				count(t, errOut, 3)
+			} else {
+				count(t, out, 2)
+			}
+			mu.Lock()
+			defer mu.Unlock()
+			if !slices.Equal(sent, []string{bad, bad}) {
+				t.Errorf("sent = %q", sent)
+			}
+		})
+	}
+	for name, data := range map[string]string{
+		"get":          js(map[string]string{"n": bad}),
+		"get fallback": "{\"n\":\"z\x7f\u009b\",\r\"big\":1e999}",
+	} {
+		t.Run(name, func(t *testing.T) {
+			mu.Lock()
+			getData = data
+			mu.Unlock()
+			out, _, err := run(t, lun, srv.Listener.Addr().String(), "get", "nas", "SYNO.T")
+			if err != nil || !json.Valid([]byte(out)) || !strings.Contains(out, "z") {
+				t.Errorf("out = %q, %v", out, err)
+			}
+		})
+	}
+	key, err := ecdsa.GenerateKey(elliptic.P256(), rand.Reader)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var caPEM []byte
+	newCert := func(name string) tls.Certificate {
+		tmpl := &x509.Certificate{SerialNumber: big.NewInt(1), NotAfter: time.Now().Add(time.Hour), DNSNames: []string{name}, IsCA: true, BasicConstraintsValid: true}
+		der, err := x509.CreateCertificate(rand.Reader, tmpl, tmpl, key.Public(), key)
+		if err != nil {
+			t.Fatal(err)
+		}
+		caPEM = append(caPEM, pem.EncodeToMemory(&pem.Block{Type: "CERTIFICATE", Bytes: der})...)
+		return tls.Certificate{Certificate: [][]byte{der}, PrivateKey: key}
+	}
+	good, hostile := newCert("localhost"), newCert("z\x1b\r\x7f")
+	ca := filepath.Join(dir, "ca.pem")
+	if err := os.WriteFile(ca, caPEM, 0600); err != nil {
+		t.Fatal(err)
+	}
+	for _, tt := range []struct {
+		name string
+		good int32 // connections with the good certificate
+		args []string
+	}{
+		{"login", 0, []string{"status", "nas"}},
+		{"LUN list", 1, []string{"status", "nas"}},
+		{"share list", 2, []string{"status", "nas"}},
+		{"plan", 1, []string{"reconcile", "nas"}},
+		{"get call", 1, []string{"get", "nas", "SYNO.T"}},
+	} {
+		t.Run("error in "+tt.name, func(t *testing.T) {
+			var conns atomic.Int32
+			tlsSrv := httptest.NewUnstartedServer(srv.Config.Handler)
+			tlsSrv.Config.SetKeepAlivesEnabled(false) // one connection for each request
+			tlsSrv.TLS = &tls.Config{GetCertificate: func(*tls.ClientHelloInfo) (*tls.Certificate, error) {
+				if conns.Add(1) <= tt.good {
+					return &good, nil
+				}
+				return &hostile, nil
+			}}
+			tlsSrv.StartTLS()
+			defer tlsSrv.Close()
+			_, port, _ := net.SplitHostPort(tlsSrv.Listener.Addr().String())
+			_, _, err := run(t, synology.Config{HTTPS: true, CAFile: ca}, net.JoinHostPort("localhost", port), tt.args...)
+			if err == nil || !strings.Contains(err.Error(), `valid for z\x1b\r\x7f,`) {
+				t.Errorf("error = %v", err)
 			}
 		})
 	}
