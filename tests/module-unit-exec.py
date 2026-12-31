@@ -85,6 +85,14 @@ glm = cases["glm"]["glm53-flash.service"]
 check("glm start", list(commands(glm, "ExecStart")), [[directory + "/start.sh"]])
 check("glm stop", list(commands(glm, "ExecStop")), [[directory + "/stop.sh"]])
 
+# Each value holds a "%". A lone one in any line is a specifier that systemd expands.
+for name, units in cases.items():
+    if isinstance(units, dict):
+        for unit, text in units.items():
+            for line in text.splitlines():
+                if not line.startswith("#"):
+                    check(f"{name} {unit} lone %", "%" in line.replace("%%", ""), False)
+
 # Directives that take the whole line: only specifiers need an escape.
 escaped = directory.replace("%", "%%")
 for name, units in [("dsv4", cases["dsv4"]), ("glm", cases["glm"])]:

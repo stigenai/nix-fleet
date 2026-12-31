@@ -215,15 +215,21 @@ let
       dir = hostile;
       lanLine = " ${lan}.";
       dsv4 = dsv4 {
+        user = "u%h";
         recipeDir = hostile;
         recipeUrl = url;
         recipeRev = rev;
         image = "${registry}/x:1";
       };
       glm = glm {
+        user = "u%h";
         recipeDir = hostile;
         recipeUrl = url;
         recipeRev = rev;
+        settings = {
+          MODEL = lib.mkForce "org/n%h";
+          MODEL_REVISION = lib.mkForce "r%h";
+        };
       };
       tp2 = dsUser "tp2" hostile;
       tp4 = dsUser "tp4" hostile;
