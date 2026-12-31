@@ -1021,7 +1021,7 @@ Strategies:
 						if serr := persistKairosUpdateState(ctx, stateMgr, client, host, result); serr != nil {
 							fmt.Printf("  Warning: failed to persist Kairos state: %v\n", serr)
 						}
-						printRemote("  Staged Kairos image: %s\n", result.StagedImage)
+						fmt.Printf("  Staged Kairos image: %s\n", result.StagedImage)
 					} else {
 						fmt.Printf("  Updated %d package(s)\n", len(result.PackagesUpdated))
 						if verbose && len(result.PackagesUpdated) > 0 {
@@ -1253,7 +1253,7 @@ any reboot flag. Use --reboot to schedule a coordinated reboot afterward.`,
 					fmt.Printf("%s: warning: failed to persist Kairos state: %v\n", host.Name, serr)
 				}
 
-				printRemote("%s: staged rollback to %s (reboot required)\n", host.Name, res.StagedImage)
+				fmt.Printf("%s: staged rollback to %s (reboot required)\n", host.Name, res.StagedImage)
 				if allowReboot && res.RebootRequired {
 					delay := rebootDelay
 					if delay <= 0 {

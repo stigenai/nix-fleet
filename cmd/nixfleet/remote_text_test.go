@@ -287,6 +287,8 @@ esac
 			[]string{"os-update", "release-upgrade"}, []string{"→ a"}},
 		{"release-upgrade kairos", true, [][2]string{kairosState},
 			[]string{"os-update", "release-upgrade", "--check"}, []string{"current: a"}},
+		{"os-update rollback prompt", true, nil,
+			[]string{"os-update", "rollback", "--to", hostileText}, []string{"Roll back h1 to a"}},
 		{"reboot status", false, [][2]string{{"echo 'yes'", "yes\n"}, {"reboot-required.pkgs", hostileText + "\n"}},
 			[]string{"reboot", "status"}, []string{"(a"}},
 		{"drift check content", false, drifts["content"],
