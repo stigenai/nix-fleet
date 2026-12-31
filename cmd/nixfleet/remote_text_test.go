@@ -393,7 +393,7 @@ func TestAgentTextIsClean(t *testing.T) {
 	const escaped = `a\u001b\r\u009bboom`
 	client := agentClient(t,
 		[2]string{"get pods", `{"items":[{"metadata":{"name":"` + escaped + `","namespace":"agent-coder"},"status":{"phase":"` + escaped + `"}}]}`},
-		[2]string{"-n agent-sre pod -- openclaw health", hostileText},
+		[2]string{"-n agent-sre pod -- openclaw health", hostileText + ` C:\r`},
 		[2]string{"openclaw health", `{"channels":{"` + escaped + `":{"status":"ok"}},"model":"` + escaped + `","other":"` + escaped + `"}`},
 		[2]string{"openclaw status", hostileText},
 		[2]string{"kubectl logs", hostileText},
@@ -425,6 +425,10 @@ func TestAgentTextIsClean(t *testing.T) {
 	}
 	text, _ := health.Raw["raw"].(string)
 	checkClean(t, "non-JSON reply", text, "boom")
+	// This text is not JSON, so a backslash is not an escape.
+	if !strings.HasSuffix(text, `C:\r`) {
+		t.Errorf("non-JSON reply changed: %q", text)
+	}
 
 	status, err := agenttui.GetGatewayStatus(ctx, client, "agent-coder", "pod")
 	if err != nil {

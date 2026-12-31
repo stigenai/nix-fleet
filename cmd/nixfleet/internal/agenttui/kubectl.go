@@ -182,7 +182,7 @@ func GetGatewayHealth(ctx context.Context, client *ssh.Client, namespace, podNam
 	if err := json.Unmarshal([]byte(output), &raw); err != nil {
 		// Not JSON — store raw text as error context
 		health.Error = "non-JSON response"
-		health.Raw = map[string]interface{}{"raw": output}
+		health.Raw = map[string]interface{}{"raw": strings.TrimSpace(ssh.CleanText(result.Stdout))}
 		return health, nil
 	}
 	health.Raw = raw
