@@ -291,6 +291,8 @@ esac
 			[]string{"reboot", "status"}, []string{"(a"}},
 		{"drift check content", false, drifts["content"],
 			[]string{"-v", "drift", "check"}, []string{"  - a", "expected hash: h...", "actual hash:   a"}},
+		{"drift check expected hash", false, [][2]string{managed(hostileText, "644"), {"sha256sum", "h  /etc/a"}, {"stat -c", "644 root root"}},
+			[]string{"-v", "drift", "check"}, []string{"expected hash: a"}},
 		{"drift check mode", false, drifts["mode"],
 			[]string{"-v", "drift", "check"}, []string{"expected: a", "actual:   a"}},
 		{"drift fix dry run", false, drifts["content"],

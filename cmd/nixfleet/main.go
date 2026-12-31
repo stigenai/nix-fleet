@@ -659,7 +659,7 @@ Use --all to show extended status including update counts and drift.`,
 
 				// Verbose output
 				if verbose && hostState != nil {
-					printRemote("  Last Apply: %s (gen %d)\n", hostState.LastApply.Format(time.RFC3339), hostState.CurrentGeneration)
+					fmt.Printf("  Last Apply: %s (gen %d)\n", hostState.LastApply.Format(time.RFC3339), hostState.CurrentGeneration)
 					if hostState.ApplyDuration != "" {
 						printRemote("  Apply Duration: %s\n", hostState.ApplyDuration)
 					}
