@@ -114,18 +114,16 @@ mkCheck "pull-unit-fields" (
     "é"
   ]
   // {
-    "status preserves a literal dotfiles path" =
-      hasLine
-        (statusPrefix + " --home-manager-path \"/home/a b/100%%h/$$USER/it's\\\"q\\\\\"")
-        (units (dotfilesPath "/home/a b/100%h/$USER/it's\"q\\"));
-    "status preserves the empty argument before the verification flag" =
-      hasLine (statusPrefix + '' --home-manager-path "" --report-unchecked-health'') (
-        units (dotfilesPath "" // { verifyDeployment = true; })
-      );
+    "status preserves a literal dotfiles path" = hasLine (
+      statusPrefix + " --home-manager-path \"/home/a b/100%%h/$$USER/it's\\\"q\\\\\""
+    ) (units (dotfilesPath "/home/a b/100%h/$USER/it's\"q\\"));
+    "status preserves the empty argument before the verification flag" = hasLine (
+      statusPrefix + ''--home-manager-path "" --report-unchecked-health''
+    ) (units (dotfilesPath "" // { verifyDeployment = true; }));
     "status uses the default arguments" = hasLine statusPrefix (units { });
     "timer uses the default interval" = hasLine "OnUnitInactiveSec=15min" (units { });
     "activation records a compound interval" =
-      lib.hasInfix ''log "  Pull mode installed (timer: 1h 30min)"''
-        (system (interval "1h 30min")).activateScript.text;
+      lib.hasInfix ''log "  Pull mode installed (timer: 1h 30min)"'' (system (interval "1h 30min"))
+      .activateScript.text;
   }
 )
