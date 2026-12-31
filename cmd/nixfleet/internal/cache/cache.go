@@ -290,7 +290,7 @@ func execLocalCommand(ctx context.Context, cmdStr string) LocalCommandResult {
 
 	result := LocalCommandResult{
 		Stdout: stdout.String(),
-		Stderr: stderr.String(),
+		Stderr: ssh.CleanText(stderr.String()),
 	}
 
 	if err != nil {
