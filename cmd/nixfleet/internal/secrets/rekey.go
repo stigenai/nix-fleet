@@ -226,7 +226,7 @@ func GetHostAgeKey(ctx context.Context, sshPubKeyPath string) (string, error) {
 	cmd.Stderr = &stderr
 
 	if err := cmd.Run(); err != nil {
-		return "", fmt.Errorf("ssh-to-age failed: %s", ssh.CleanText(stderr.String()))
+		return "", fmt.Errorf("ssh-to-age failed: %s", stderr.String())
 	}
 
 	return strings.TrimSpace(stdout.String()), nil
