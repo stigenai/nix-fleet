@@ -11,6 +11,7 @@ import (
 	"strings"
 	"sync"
 	"time"
+	"unicode"
 
 	"golang.org/x/crypto/ssh"
 	"golang.org/x/crypto/ssh/agent"
@@ -268,10 +269,22 @@ func (c *Client) IsConnected() bool {
 	return c.conn != nil
 }
 
+// CleanText removes the control characters from remote text, so that a host
+// cannot send terminal sequences to the operator. Tab and newline stay. A byte
+// that is not valid UTF-8 becomes U+FFFD.
+func CleanText(s string) string {
+	return strings.Map(func(r rune) rune {
+		if unicode.IsControl(r) && r != '\t' && r != '\n' {
+			return -1
+		}
+		return r
+	}, s)
+}
+
 // ExecResult holds the result of a command execution
 type ExecResult struct {
 	Stdout   string
-	Stderr   string
+	Stderr   string // cleaned with CleanText
 	ExitCode int
 }
 
@@ -375,7 +388,7 @@ func (c *Client) exec(ctx context.Context, cmd string, stdin []byte) (result *Ex
 
 	return &ExecResult{
 		Stdout:   string(out.stdout),
-		Stderr:   string(out.stderr),
+		Stderr:   CleanText(string(out.stderr)),
 		ExitCode: exitCode,
 	}, nil
 }

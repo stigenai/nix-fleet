@@ -113,7 +113,8 @@ func (k *KairosDriver) GetState(ctx context.Context, client Execer) (*KairosRunt
 
 	var st KairosRuntimeState
 	if err := yaml.Unmarshal([]byte(res.Stdout), &st); err != nil {
-		return nil, fmt.Errorf("parsing kairos-agent state: %w", err)
+		// yaml.v3 quotes the host's reply, with its escapes decoded.
+		return nil, fmt.Errorf("parsing kairos-agent state: %s", ssh.CleanText(err.Error()))
 	}
 	if st.Kairos.Image == "" && st.Image != "" {
 		st.Kairos.Image = st.Image
@@ -511,7 +512,7 @@ func (k *KairosDriver) ScheduleReboot(ctx context.Context, client Execer, delay 
 	if res == nil || res.ExitCode != 0 {
 		msg := ""
 		if res != nil {
-			msg = strings.TrimSpace(res.Stdout + res.Stderr)
+			msg = strings.TrimSpace(ssh.CleanText(res.Stdout + res.Stderr))
 		}
 		return fmt.Errorf("reboot not scheduled: %s", msg)
 	}

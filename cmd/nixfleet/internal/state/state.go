@@ -413,7 +413,7 @@ func (m *Manager) CheckDrift(ctx context.Context, client Execer, expectedFiles m
 		hashResult, err := client.Exec(ctx, hashCmd)
 		if err != nil {
 			// The probe did not run. That does not show that the file is absent.
-			return nil, fmt.Errorf("hashing %s: %w", path, err)
+			return nil, fmt.Errorf("hashing %s: %w", ssh.CleanText(path), err)
 		}
 		if hashResult == nil || hashResult.ExitCode != 0 {
 			result.Status = DriftStatusMissing
@@ -441,14 +441,14 @@ func (m *Manager) CheckDrift(ctx context.Context, client Execer, expectedFiles m
 		}
 		statResult, err := client.Exec(ctx, statCmd)
 		if err != nil {
-			return nil, fmt.Errorf("stat %s: %w", path, err)
+			return nil, fmt.Errorf("stat %s: %w", ssh.CleanText(path), err)
 		}
 		var parts []string
 		if statResult != nil && statResult.ExitCode == 0 {
 			parts = strings.Fields(statResult.Stdout)
 		}
 		if len(parts) < 3 {
-			return nil, fmt.Errorf("stat %s: no mode and owner", path)
+			return nil, fmt.Errorf("stat %s: no mode and owner", ssh.CleanText(path))
 		}
 		result.Actual.Mode = parts[0]
 		result.Actual.Owner = parts[1]
