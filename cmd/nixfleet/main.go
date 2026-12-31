@@ -1104,7 +1104,7 @@ func resolveKairosRollbackTarget(ks *state.KairosState, allowMutable bool) (stri
 	prevImg := strings.TrimSpace(ks.PreviousImage)
 	prevDigest := strings.TrimSpace(ks.PreviousDigest)
 	if prevImg == "" {
-		return "", fmt.Errorf("previous Kairos digest %s has no recorded image repository (pass --to <image@sha256:...>)", prevDigest)
+		return "", fmt.Errorf("previous Kairos digest %s has no recorded image repository (pass --to <image@sha256:...>)", ssh.CleanText(prevDigest))
 	}
 
 	if _, _, err := osupdate.ValidateKairosImageRef(prevImg, false); err == nil {
