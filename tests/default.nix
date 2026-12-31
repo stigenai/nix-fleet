@@ -402,7 +402,13 @@ in
   };
 
   module-unit-fields = import ./module-unit-fields.nix {
-    inherit lib mkCheck ubuntuConfig;
+    inherit
+      lib
+      pkgs
+      mkCheck
+      mkNixFleetConfiguration
+      ubuntuConfig
+      ;
   };
 
   juicefs-private-headers = import ./juicefs-headers.nix {
