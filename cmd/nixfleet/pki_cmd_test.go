@@ -1054,6 +1054,40 @@ func TestPKIRenewValidityFlag(t *testing.T) {
 	}
 }
 
+func TestPKIRenewLifetime(t *testing.T) {
+	dir := pkiDir(t)
+	config := pkiConfig(t, "hosts:\n  h1: {}\n  h2: {}\n")
+	for _, args := range [][]string{
+		{"h1", "--validity", "45d"},
+		{"h2", "--validity", "90d"},
+	} {
+		if out, err := runCLI(t, append([]string{"pki", "issue", "--pki-dir", dir, "--config", config}, args...)...); err != nil {
+			t.Fatalf("%v\n%s", err, out)
+		}
+	}
+
+	h1 := filepath.Join(dir, "hosts", "h1", "host.crt")
+	h2 := filepath.Join(dir, "hosts", "h2", "host.crt")
+	args := []string{"pki", "renew", "--pki-dir", dir, "--force", "h1", "h2", "--recipient", "age1x"}
+	out, err := runCLI(t, args...)
+	if err != nil {
+		t.Fatalf("%v\n%s", err, out)
+	}
+	for _, host := range []string{"h1", "h2"} {
+		if !strings.Contains(out, host+": renewed (") {
+			t.Errorf("expected renewal for %s:\n%s", host, out)
+		}
+	}
+	checkCert(t, h1, 45)
+	checkCert(t, h2, 90)
+
+	if out, err := runCLI(t, append(args, "--validity", "240h")...); err != nil {
+		t.Fatalf("%v\n%s", err, out)
+	}
+	checkCert(t, h1, 10)
+	checkCert(t, h2, 10)
+}
+
 func TestPKIRenewBatch(t *testing.T) {
 	dir := pkiDir(t)
 	config := filepath.Join(t.TempDir(), "pki.yaml")
