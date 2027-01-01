@@ -389,6 +389,7 @@ in
     '';
 
   state-commit = import ./state-commit.nix { inherit lib pkgs mkNixFleetConfiguration; };
+  systemd-unit-names = import ./systemd-unit-names.nix { inherit lib mkCheck ubuntuConfig; };
 
   deployment-health = import ./deployment-health.nix { inherit lib pkgs; };
 
