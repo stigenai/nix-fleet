@@ -135,14 +135,21 @@ func TestRenewCertLifetime(t *testing.T) {
 
 func TestRenewCertRefusesBadIntermediate(t *testing.T) {
 	t.Run("dangling-cert", func(t *testing.T) {
-		d, _ := renewFixture(t)
+		d, ca := renewFixture(t)
+		old, err := ca.IssueCert(&CertRequest{Hostname: "h1"})
+		if err != nil {
+			t.Fatal(err)
+		}
+		if err := d.store.SaveHostCert(old); err != nil {
+			t.Fatal(err)
+		}
 		link := filepath.Join(d.store.baseDir, "ca", "intermediate.crt")
 		if err := os.Symlink("missing.crt", link); err != nil {
 			t.Fatal(err)
 		}
 		hosts := filepath.Join(d.store.baseDir, "hosts")
 		before := tree(t, hosts)
-		_, err := d.RenewCert(t.Context(), "h1", []string{"a.example.com"}, 48*time.Hour)
+		_, err = d.RenewCert(t.Context(), "h1", []string{"a.example.com"}, 48*time.Hour)
 		if err == nil || !strings.Contains(err.Error(), "loading intermediate CA") {
 			t.Errorf("want intermediate CA load error, got %v", err)
 		}
