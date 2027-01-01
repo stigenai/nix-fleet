@@ -17,7 +17,59 @@ import (
 	"strings"
 	"testing"
 	"time"
+
+	"github.com/nixfleet/nixfleet/internal/inventory"
+	"github.com/nixfleet/nixfleet/internal/ssh"
 )
+
+type certUploads map[string][]byte
+
+func (u certUploads) Exec(context.Context, string) (*ssh.ExecResult, error) {
+	return &ssh.ExecResult{}, nil
+}
+
+func (u certUploads) ExecSudoStdin(_ context.Context, command string, data []byte) (*ssh.ExecResult, error) {
+	u[command] = data
+	return &ssh.ExecResult{}, nil
+}
+
+func TestDeploySendsChain(t *testing.T) {
+	d, ca := renewFixture(t)
+	d.config = DefaultDeployConfig()
+	for _, name := range []string{"matching", "missing", "stale"} {
+		t.Run(name, func(t *testing.T) {
+			cert, err := ca.IssueCert(&CertRequest{Hostname: name})
+			if err != nil {
+				t.Fatal(err)
+			}
+			want := cert.CertPEM
+			switch name {
+			case "matching":
+				cert.ChainPEM = append(bytes.Clone(cert.CertPEM), ca.CertPEM...)
+				want = cert.ChainPEM
+			case "stale":
+				cert.ChainPEM = ca.CertPEM
+			}
+			if err := d.store.SaveHostCert(cert); err != nil {
+				t.Fatal(err)
+			}
+			uploads := certUploads{}
+			result := d.Deploy(t.Context(), uploads, &inventory.Host{Name: name})
+			if !result.Success {
+				t.Fatal(result.Error)
+			}
+			for command, data := range uploads {
+				if strings.Contains(command, "/host.crt'") {
+					if !bytes.Equal(data, want) {
+						t.Fatal("host.crt upload differs from expected PEM")
+					}
+					return
+				}
+			}
+			t.Fatal("no host.crt upload")
+		})
+	}
+}
 
 // renewFixture makes a deployer with a CA. A fake age copies the data, so the
 // test does not need the real program.
