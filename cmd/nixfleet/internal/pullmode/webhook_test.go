@@ -161,7 +161,7 @@ func TestPullScriptContinuesWhenFileSignerFails(t *testing.T) {
 }
 
 // inlineNotify renders an inline secret and returns a snippet that runs only
-// the text from the assignment to the end of notify.
+// the text from the assignment to the end of notify, with log.
 func inlineNotify(t *testing.T, secret, run string) string {
 	t.Helper()
 	cfg := DefaultConfig()
@@ -200,7 +200,7 @@ func signerTools(t *testing.T, snippet, fail string) (stdout []byte, calls []str
 	for name, path := range real {
 		body := "#!" + bash + "\nIFS=$'\\037'\n"
 		if name == "curl" {
-			body += "printf '%s\\n' \"$*\" >>\"$REC/curl\"\n"
+			body += "printf '%s\\n' \"$*\" >>\"$REC/curl-args\"\n"
 		} else {
 			body += "line=" + name + "\n(( $# )) && line+=\"$IFS$*\"\nprintf '%s\\n' \"$line\" >>\"$REC/calls\"\n" +
 				"if [[ $line == \"$FAIL\" && ! -e $REC/failed ]]; then : >\"$REC/failed\"; exit 1; fi\n" +
@@ -221,7 +221,7 @@ func signerTools(t *testing.T, snippet, fail string) (stdout []byte, calls []str
 		}
 		return strings.TrimSuffix(string(data), "\n")
 	}
-	return stdout, strings.Split(read("calls"), "\n"), read("curl"), err
+	return stdout, strings.Split(read("calls"), "\n"), read("curl-args"), err
 }
 
 // curlSignature returns the signature header value and the payload of curl.
@@ -296,12 +296,17 @@ func TestInlineWebhookSignature(t *testing.T) {
 			if err == nil || len(out) != 0 {
 				t.Errorf("webhook_signature = %q, %v; want no output and an error", out, err)
 			}
-			_, _, curl, err := signerTools(t, inlineNotify(t, tt.secret, "\nnotify apply fixture\n"), tt.fail)
+			// set -e as in the pull script: notify must not stop the pull.
+			out, _, curl, err := signerTools(t, inlineNotify(t, tt.secret,
+				"\nLOG_FILE=/dev/null\nset -e\nnotify apply fixture\necho continued\n"), tt.fail)
 			if err != nil {
 				t.Fatal(err)
 			}
-			if signature, _ := curlSignature(t, curl); signature != "" {
-				t.Errorf("signature = %q, want none", signature)
+			if curl != "" {
+				t.Errorf("curl was called: %q", curl)
+			}
+			if want := "WARNING: webhook signer failed, notification not sent\ncontinued\n"; !strings.HasSuffix(string(out), want) {
+				t.Errorf("output = %q, want suffix %q", out, want)
 			}
 		})
 	}

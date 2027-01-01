@@ -286,7 +286,8 @@ let
                 ''
               else
                 ''
-                  local signature=$(echo -n "$payload" | webhook_signature)
+                  local signature
+                  signature=$(echo -n "$payload" | webhook_signature) || { log "WARNING: webhook signer failed, notification not sent"; return 0; }
                 ''
             }
             curl -s -X POST --url "$WEBHOOK_URL" \
