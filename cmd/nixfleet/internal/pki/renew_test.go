@@ -182,7 +182,9 @@ func TestRenewCertRefusesBadIntermediate(t *testing.T) {
 				if err := os.Remove(filepath.Join(d.store.baseDir, "ca", name)); err != nil {
 					t.Fatal(err)
 				}
-			case "inspect-error":
+			}
+			before := tree(t, d.store.baseDir)
+			if tc.name == "inspect-error" {
 				dir := filepath.Join(d.store.baseDir, "ca")
 				if err := os.Rename(dir, dir+"-saved"); err != nil {
 					t.Fatal(err)
@@ -190,13 +192,23 @@ func TestRenewCertRefusesBadIntermediate(t *testing.T) {
 				if err := os.Symlink("ca", dir); err != nil {
 					t.Fatal(err)
 				}
+				t.Cleanup(func() {
+					if err := os.Remove(dir); err != nil {
+						t.Fatal(err)
+					}
+					if err := os.Rename(dir+"-saved", dir); err != nil {
+						t.Fatal(err)
+					}
+					if !reflect.DeepEqual(before, tree(t, d.store.baseDir)) {
+						t.Fatal("PKI files changed")
+					}
+				})
 			}
-			before := tree(t, d.store.baseDir)
 			_, err = d.RenewCert(t.Context(), "h1", []string{"a.example.com"}, 48*time.Hour)
 			if err == nil || !strings.Contains(err.Error(), tc.want) {
 				t.Fatalf("want %q, got %v", tc.want, err)
 			}
-			if !reflect.DeepEqual(before, tree(t, d.store.baseDir)) {
+			if tc.name != "inspect-error" && !reflect.DeepEqual(before, tree(t, d.store.baseDir)) {
 				t.Fatal("PKI files changed")
 			}
 		})

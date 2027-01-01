@@ -171,7 +171,17 @@ type Issuer interface {
 
 // LoadIssuer prefers an intermediate CA signed by the root CA.
 func (s *Store) LoadIssuer(ctx context.Context) (Issuer, string, error) {
-	if s.IntermediateCAExists() {
+	hasIntermediate := false
+	for _, name := range []string{"intermediate.crt", "intermediate.key.age"} {
+		_, err := os.Lstat(filepath.Join(s.baseDir, "ca", name))
+		switch {
+		case err == nil:
+			hasIntermediate = true
+		case !os.IsNotExist(err):
+			return nil, "", fmt.Errorf("loading intermediate CA: %w", err)
+		}
+	}
+	if hasIntermediate {
 		ica, err := s.LoadIntermediateCA(ctx)
 		if err != nil {
 			return nil, "", fmt.Errorf("loading intermediate CA: %w", err)
