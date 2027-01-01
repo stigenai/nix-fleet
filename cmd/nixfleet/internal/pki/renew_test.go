@@ -111,6 +111,14 @@ func TestDeploySendsChain(t *testing.T) {
 			t.Fatal("no host.crt upload")
 		})
 	}
+	if err := os.WriteFile(d.store.GetCACertPath(), ca.KeyPEM, 0600); err != nil {
+		t.Fatal(err)
+	}
+	uploads := certUploads{}
+	result := d.Deploy(t.Context(), uploads, &inventory.Host{Name: "matching"})
+	if result.Success || !strings.Contains(result.Error, "no valid CERTIFICATE") || len(uploads) != 0 {
+		t.Fatal("deployment must reject a CA file without a certificate before upload")
+	}
 }
 
 // renewFixture makes a deployer with a CA. A fake age copies the data, so the

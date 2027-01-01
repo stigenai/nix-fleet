@@ -420,6 +420,19 @@ func (s *Store) ListHostNamedCerts(hostname string) ([]string, error) {
 	return certs, nil
 }
 
+// LoadPublicCACert reads only valid certificate blocks from the root CA file.
+func (s *Store) LoadPublicCACert() ([]byte, error) {
+	data, err := os.ReadFile(s.GetCACertPath())
+	if err != nil {
+		return nil, err
+	}
+	certs := certificatePEM(data)
+	if len(certs) == 0 {
+		return nil, fmt.Errorf("CA file has no valid CERTIFICATE PEM block")
+	}
+	return certs, nil
+}
+
 // GetCACertPath returns the path to the CA certificate
 func (s *Store) GetCACertPath() string {
 	return filepath.Join(s.baseDir, "ca", "root.crt")

@@ -327,6 +327,10 @@ func (c *IssuedCert) DeployPEM() []byte {
 	if bytes.HasPrefix(c.ChainPEM, c.CertPEM) {
 		bundle = c.ChainPEM
 	}
+	return certificatePEM(bundle)
+}
+
+func certificatePEM(bundle []byte) []byte {
 	var certificates []byte
 	for {
 		block, rest := pem.Decode(bundle)

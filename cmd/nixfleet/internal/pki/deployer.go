@@ -85,7 +85,7 @@ func (d *Deployer) Deploy(ctx context.Context, client deployExecer, host *invent
 	}
 
 	// Read CA certificate
-	caCertPEM, err := os.ReadFile(d.store.GetCACertPath())
+	caCertPEM, err := d.store.LoadPublicCACert()
 	if err != nil {
 		result.Error = fmt.Sprintf("reading CA certificate: %v", err)
 		return result

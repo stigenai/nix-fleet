@@ -4745,8 +4745,7 @@ Example:
 				return fmt.Errorf("CA not initialized. Run 'nixfleet pki init' first")
 			}
 
-			caCertPath := store.GetCACertPath()
-			certPEM, err := os.ReadFile(caCertPath)
+			certPEM, err := store.LoadPublicCACert()
 			if err != nil {
 				return fmt.Errorf("reading CA certificate: %w", err)
 			}
@@ -4789,8 +4788,7 @@ Examples:
 				return fmt.Errorf("CA not initialized. Run 'nixfleet pki init' first")
 			}
 
-			caCertPath := store.GetCACertPath()
-			certPEM, err := os.ReadFile(caCertPath)
+			certPEM, err := store.LoadPublicCACert()
 			if err != nil {
 				return fmt.Errorf("reading CA certificate: %w", err)
 			}
@@ -4914,8 +4912,7 @@ Examples:
 			}
 
 			// Read CA certificate
-			caCertPath := store.GetCACertPath()
-			caCertPEM, err := os.ReadFile(caCertPath)
+			caCertPEM, err := store.LoadPublicCACert()
 			if err != nil {
 				return fmt.Errorf("reading CA certificate: %w", err)
 			}
@@ -5482,7 +5479,7 @@ Examples:
 				}
 
 				// Get CA cert for chain
-				caCertPEM, err := os.ReadFile(store.GetCACertPath())
+				caCertPEM, err := store.LoadPublicCACert()
 				if err != nil {
 					return fmt.Errorf("reading CA certificate: %w", err)
 				}
