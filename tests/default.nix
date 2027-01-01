@@ -401,6 +401,10 @@ in
     inherit lib mkCheck ubuntuConfig;
   };
 
+  sysctl-drop-in-name = import ./sysctl-drop-in-name.nix {
+    inherit lib mkCheck ubuntuConfig;
+  };
+
   juicefs-private-headers = import ./juicefs-headers.nix {
     inherit pkgs lib mkNixFleetConfiguration;
   };
