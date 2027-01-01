@@ -223,8 +223,8 @@ func TestRenewCertRefusesBadRoot(t *testing.T) {
 	}{
 		{"root-issuer", false, false, false, "loading CA: reading CA certificate"},
 		{"intermediate-issuer", true, false, true, "loading intermediate CA:"},
-		{"old-cert-missing-root", false, true, false, "reading root CA certificate:"},
-		{"old-cert-invalid-root", false, true, true, "root CA certificate:"},
+		{"old-cert-missing-root", false, true, false, "loading CA: reading CA certificate"},
+		{"old-cert-invalid-root", false, true, true, "loading CA:"},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			d, ca := renewFixture(t)
@@ -255,12 +255,7 @@ func TestRenewCertRefusesBadRoot(t *testing.T) {
 				t.Fatal(err)
 			}
 			before := tree(t, d.store.baseDir)
-			var err error
-			if tc.oldCert {
-				_, err = d.trustedCertInfo("h1")
-			} else {
-				_, err = d.RenewCert(t.Context(), "h1", nil, 0)
-			}
+			_, err := d.RenewCert(t.Context(), "h1", nil, 0)
 			if err == nil || !strings.Contains(err.Error(), tc.want) {
 				t.Fatalf("want %q, got %v", tc.want, err)
 			}

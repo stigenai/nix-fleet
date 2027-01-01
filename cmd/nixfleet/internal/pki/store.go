@@ -169,8 +169,8 @@ type Issuer interface {
 	IssueCert(*CertRequest) (*IssuedCert, error)
 }
 
-// LoadIssuer prefers an intermediate CA signed by the root CA.
-func (s *Store) LoadIssuer(ctx context.Context) (Issuer, string, error) {
+// LoadIssuer returns the issuer, its name, and its root certificate.
+func (s *Store) LoadIssuer(ctx context.Context) (Issuer, string, *x509.Certificate, error) {
 	hasIntermediate := false
 	for _, name := range []string{"intermediate.crt", "intermediate.key.age"} {
 		_, err := os.Lstat(filepath.Join(s.baseDir, "ca", name))
@@ -178,28 +178,28 @@ func (s *Store) LoadIssuer(ctx context.Context) (Issuer, string, error) {
 		case err == nil:
 			hasIntermediate = true
 		case !os.IsNotExist(err):
-			return nil, "", fmt.Errorf("loading intermediate CA: %w", err)
+			return nil, "", nil, fmt.Errorf("loading intermediate CA: %w", err)
 		}
 	}
 	if hasIntermediate {
 		ica, err := s.LoadIntermediateCA(ctx)
 		if err != nil {
-			return nil, "", fmt.Errorf("loading intermediate CA: %w", err)
+			return nil, "", nil, fmt.Errorf("loading intermediate CA: %w", err)
 		}
 		root, err := ica.GetRootCertificate()
 		if err != nil {
-			return nil, "", fmt.Errorf("loading intermediate CA: %w", err)
+			return nil, "", nil, fmt.Errorf("loading intermediate CA: %w", err)
 		}
 		if err := ica.Certificate.CheckSignatureFrom(root); err != nil {
-			return nil, "", fmt.Errorf("the root CA did not sign the intermediate CA: %w", err)
+			return nil, "", nil, fmt.Errorf("the root CA did not sign the intermediate CA: %w", err)
 		}
-		return ica, "intermediate CA", nil
+		return ica, "intermediate CA", root, nil
 	}
 	ca, err := s.LoadCA(ctx)
 	if err != nil {
-		return nil, "", fmt.Errorf("loading CA: %w", err)
+		return nil, "", nil, fmt.Errorf("loading CA: %w", err)
 	}
-	return ca, "root CA", nil
+	return ca, "root CA", ca.Certificate, nil
 }
 
 // GetIntermediateCertPath returns the path to the intermediate CA certificate

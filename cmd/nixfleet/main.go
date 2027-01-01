@@ -4487,7 +4487,7 @@ Examples:
 				return fmt.Errorf("CA not initialized. Run 'nixfleet pki init' first")
 			}
 
-			issuer, signerName, err := store.LoadIssuer(ctx)
+			issuer, signerName, _, err := store.LoadIssuer(ctx)
 			if err != nil {
 				return err
 			}
