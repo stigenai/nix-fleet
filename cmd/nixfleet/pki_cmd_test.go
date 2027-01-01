@@ -212,7 +212,7 @@ func TestPKIRenewUnreadableCert(t *testing.T) {
 				if out, err := runCLI(t, "pki", "issue", "h2", "--pki-dir", dir, "--recipient", "age1x"); err != nil {
 					t.Fatalf("%v\n%s", err, out)
 				}
-				const hostname = "h1\nextra"
+				const hostname = `h1 "extra"`
 				h1 := filepath.Join(dir, "hosts", hostname)
 				if err := os.Mkdir(h1, 0700); err != nil {
 					t.Fatal(err)
@@ -231,7 +231,7 @@ func TestPKIRenewUnreadableCert(t *testing.T) {
 				out, err := runCLI(t, args...)
 
 				if tc.bad {
-					if err == nil || !strings.Contains(err.Error(), `"h1\nextra": `) || strings.Contains(err.Error(), hostname) {
+					if err == nil || !strings.Contains(err.Error(), `"h1 \"extra\"": `) || strings.Contains(err.Error(), hostname) {
 						t.Errorf("error = %q, want only the quoted host name", err)
 					}
 				} else if err != nil {
@@ -308,8 +308,6 @@ func TestPKIRenewUnreadableCertMultipleHosts(t *testing.T) {
 	}
 }
 
-// pkiDir makes a CA in a new directory. A fake age copies the data, so the
-// test does not need the real program.
 func TestPKIInstallTimerPathPolicy(t *testing.T) {
 	t.Cleanup(func() { rootCmd() })
 	cwd := t.TempDir()
@@ -467,6 +465,8 @@ func TestPKIStatusSANs(t *testing.T) {
 	}
 }
 
+// pkiDir makes a CA in a new directory. A fake age copies the data, so the
+// test does not need the real program.
 func pkiDir(t *testing.T) string {
 	t.Helper()
 	// rootCmd() resets the global flags that a run leaves set.

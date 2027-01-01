@@ -5076,6 +5076,7 @@ func pkiRenewCmd() *cobra.Command {
 Without arguments, checks all certificates and renews those expiring within --days.
 It then fails if it cannot read the host.crt of a host.
 It skips host directories that have neither host.crt nor host.key.age.
+It also skips, with a warning, a directory whose name is not a valid host name.
 With hostnames, renews certificates for the specified hosts.
 A renewed certificate keeps the lifetime of the old one, unless you set --validity.
 The new certificate cannot end after the CA that signs it.
