@@ -98,7 +98,7 @@ let
       };
     };
     "runtime webhook signs with the file, without an argv key" =
-      lib.hasInfix "webhook-signature --secret-file /run/private/webhook" pullScript
+      lib.hasInfix ''webhook-signature --secret-file /run/private/webhook) || { log "WARNING: webhook signer failed, notification not sent"; return 0; }'' pullScript
       && !(lib.hasInfix "WEBHOOK_SECRET=" pullScript)
       && !(lib.hasInfix "webhook_signature" pullScript)
       && !(lib.hasInfix "-hmac" pullScript);

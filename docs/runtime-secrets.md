@@ -70,8 +70,9 @@ not read or transfer its contents. Use a persistent file or arrange boot-time
 provisioning before the pull timer runs.
 
 The signer reads the key at notification time and accepts payload bytes on
-stdin. Only the path and HMAC signature appear in arguments. Missing/empty keys
-or a missing signer fail the notification without sending an unsigned fallback.
+stdin. Only the path and HMAC signature appear in arguments. If the signer
+fails, the script logs `WARNING: webhook signer failed, notification not sent`.
+The script skips that webhook and continues the pull.
 Key bytes are used verbatim: do not add a trailing newline unless it is part of
 the receiver's key.
 

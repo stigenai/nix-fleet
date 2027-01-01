@@ -282,7 +282,7 @@ let
               if pullCfg.webhook.secretFile != null then
                 ''
                   local signature
-                  signature=$(printf '%s' "$payload" | nixfleet pull-mode webhook-signature --secret-file ${escapeShellArg pullCfg.webhook.secretFile}) || return 1
+                  signature=$(printf '%s' "$payload" | nixfleet pull-mode webhook-signature --secret-file ${escapeShellArg pullCfg.webhook.secretFile}) || { log "WARNING: webhook signer failed, notification not sent"; return 0; }
                 ''
               else
                 ''
