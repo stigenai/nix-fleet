@@ -152,7 +152,7 @@ func (d *Deployer) Deploy(ctx context.Context, client deployExecer, host *invent
 
 		// Deploy host certificate
 		hostCertDest := d.config.DestDir + "/host.crt"
-		if err := DeployFileContent(ctx, client, hostCert.CertPEM, hostCertDest, "0644"); err != nil {
+		if err := DeployFileContent(ctx, client, hostCert.DeployPEM(), hostCertDest, "0644"); err != nil {
 			result.Error = fmt.Sprintf("deploying host cert: %v", err)
 			return result
 		}

@@ -5017,7 +5017,7 @@ Examples:
 
 						// Deploy host certificate
 						hostCertDest := destDir + "/host.crt"
-						if err := pki.DeployFileContent(ctx, client, hostCert.CertPEM, hostCertDest, "0644"); err != nil {
+						if err := pki.DeployFileContent(ctx, client, hostCert.DeployPEM(), hostCertDest, "0644"); err != nil {
 							fmt.Printf("  Failed to deploy host cert: %v\n", err)
 							failedCount++
 							continue

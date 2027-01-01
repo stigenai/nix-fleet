@@ -2,6 +2,7 @@
 package pki
 
 import (
+	"bytes"
 	"crypto"
 	"crypto/ecdsa"
 	"crypto/elliptic"
@@ -318,6 +319,14 @@ type IssuedCert struct {
 	NotAfter   time.Time
 	SANs       []string
 	Thumbprint string
+}
+
+// DeployPEM returns the chain if its first certificate matches the host certificate.
+func (c *IssuedCert) DeployPEM() []byte {
+	if bytes.HasPrefix(c.ChainPEM, c.CertPEM) {
+		return c.ChainPEM
+	}
+	return c.CertPEM
 }
 
 // CertInstallSpec defines how/where to install a certificate on a host
