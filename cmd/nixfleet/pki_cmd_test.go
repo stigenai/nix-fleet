@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"crypto/tls"
 	"crypto/x509"
+	"encoding/json"
 	"encoding/pem"
 	"fmt"
 	"io/fs"
@@ -11,8 +12,11 @@ import (
 	"maps"
 	"os"
 	"path/filepath"
+	"reflect"
+	"runtime"
 	"slices"
 	"strings"
+	"sync"
 	"testing"
 	"time"
 
@@ -557,9 +561,210 @@ fi
 	return dir
 }
 
+func TestPKIPublicCAOutputs(t *testing.T) {
+	dir := pkiDir(t)
+	run := func(t *testing.T, args ...string) string {
+		t.Helper()
+		out, err := runCLI(t, append(append([]string{"pki"}, args...), "--pki-dir", dir)...)
+		if err != nil {
+			t.Fatal(err)
+		}
+		return out
+	}
+	run(t, "issue", "h1", "--config", pkiConfig(t, ""))
+	path := filepath.Join(dir, "ca", "root.crt")
+	want, err := os.ReadFile(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	extra := pem.EncodeToMemory(&pem.Block{Type: "PRIVATE KEY", Bytes: []byte("fixture")})
+	if err := os.WriteFile(path, append(bytes.Clone(want), extra...), 0644); err != nil {
+		t.Fatal(err)
+	}
+	t.Run("export", func(t *testing.T) {
+		if run(t, "export") != string(want) {
+			t.Fatal("CA export differs from the expected certificate")
+		}
+	})
+	t.Run("trust", func(t *testing.T) {
+		if runtime.GOOS == "linux" {
+			_, debianErr := os.Stat("/usr/local/share/ca-certificates")
+			_, rhelErr := os.Stat("/etc/pki/ca-trust/source/anchors")
+			if debianErr != nil && rhelErr != nil {
+				t.Skip("No supported Linux trust store")
+			}
+		} else if runtime.GOOS != "darwin" {
+			t.Skip("No supported trust store")
+		}
+		bin := t.TempDir()
+		if err := os.WriteFile(filepath.Join(bin, "sudo"), []byte(`#!/bin/sh
+case "$1" in
+  cp) cp "$2" "$CA_CAPTURE" ;;
+  security) for last; do :; done; cp "$last" "$CA_CAPTURE" ;;
+  update-ca-certificates|update-ca-trust) exit 0 ;;
+  *) exit 1 ;;
+esac
+`), 0700); err != nil {
+			t.Fatal(err)
+		}
+		capture := filepath.Join(bin, "ca.crt")
+		t.Setenv("CA_CAPTURE", capture)
+		t.Setenv("PATH", bin+string(os.PathListSeparator)+os.Getenv("PATH"))
+		run(t, "trust")
+		got, err := os.ReadFile(capture)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if !bytes.Equal(got, want) {
+			t.Fatal("Trust command received a different CA certificate bundle")
+		}
+	})
+	t.Run("secret", func(t *testing.T) {
+		out := run(t, "certmanager", "export", "--hostname", "h1")
+		var secret struct {
+			Data map[string][]byte `json:"data"`
+		}
+		if err := json.Unmarshal([]byte(out), &secret); err != nil {
+			t.Fatal(err)
+		}
+		if !bytes.Equal(secret.Data["ca.crt"], want) {
+			t.Fatal("Secret CA data differs from the expected certificate")
+		}
+	})
+}
+
+func TestPKIIssueRefusesUnsignedIntermediate(t *testing.T) {
+	dir := pkiDir(t)
+	other := pkiDir(t)
+	if out, err := runCLI(t, "pki", "init-intermediate", "--recipient", "age1x", "--pki-dir", other); err != nil {
+		t.Fatalf("%v\n%s", err, out)
+	}
+	for _, name := range []string{"intermediate.crt", "intermediate.key.age"} {
+		data, err := os.ReadFile(filepath.Join(other, "ca", name))
+		if err != nil {
+			t.Fatal(err)
+		}
+		if err := os.WriteFile(filepath.Join(dir, "ca", name), data, 0600); err != nil {
+			t.Fatal(err)
+		}
+	}
+	before := fileTree(t, dir)
+	out, err := runCLI(t, "pki", "issue", "h1", "--config", pkiConfig(t, ""), "--pki-dir", dir)
+	if err == nil || !strings.Contains(err.Error(), "the root CA did not sign the intermediate CA") {
+		t.Fatalf("expected an issuer error, got %v\n%s", err, out)
+	}
+	if !reflect.DeepEqual(before, fileTree(t, dir)) {
+		t.Fatal("PKI files changed")
+	}
+}
+
 func TestPKIRenewOldChain(t *testing.T) {
+	testPKIRenewChain(t, false)
+}
+
+func TestPKIDeploySendsChain(t *testing.T) {
+	var mu sync.Mutex
+	var uploads [][]byte
+	var caUploads [][]byte
+	path := os.Getenv("PATH")
+	inventory, _ := fakeHostWithInput(t, func(command string, data []byte) {
+		if strings.Contains(command, "/etc/nixfleet/pki/ca.crt") {
+			mu.Lock()
+			caUploads = append(caUploads, data)
+			mu.Unlock()
+		}
+		if strings.Contains(command, "/etc/nixfleet/pki/host.crt") {
+			mu.Lock()
+			uploads = append(uploads, data)
+			mu.Unlock()
+		}
+	}, nil)
+	t.Setenv("PATH", path)
 	dir := pkiDir(t)
 	config := pkiConfig(t, "")
+	for _, args := range [][]string{
+		{"init-intermediate", "--recipient", "age1x"},
+		{"issue", "h1", "--config", config},
+	} {
+		if out, err := runCLI(t, append(append([]string{"pki"}, args...), "--pki-dir", dir)...); err != nil {
+			t.Fatalf("%v\n%s", err, out)
+		}
+	}
+	hostDir := filepath.Join(dir, "hosts", "h1")
+	caPath := filepath.Join(dir, "ca", "root.crt")
+	caPEM, err := os.ReadFile(caPath)
+	if err != nil {
+		t.Fatal(err)
+	}
+	caKey, err := os.ReadFile(filepath.Join(dir, "ca", "root.key.age"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	block, _ := pem.Decode(caPEM)
+	block.Headers = map[string]string{"X-Test": "omit this header"}
+	if err := os.WriteFile(caPath, append(pem.EncodeToMemory(block), caKey...), 0600); err != nil {
+		t.Fatal(err)
+	}
+	chainPath := filepath.Join(hostDir, "host.chain.crt")
+	want, err := os.ReadFile(chainPath)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if out, err := runCLI(t, "pki", "deploy", "-i", inventory, "--pki-dir", dir); err != nil {
+		t.Fatalf("%v\n%s", err, out)
+	}
+	key, err := os.ReadFile(filepath.Join(hostDir, "host.key.age"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(chainPath, append(bytes.Clone(want), key...), 0600); err != nil {
+		t.Fatal(err)
+	}
+	if out, err := runCLI(t, "pki", "deploy", "-i", inventory, "--pki-dir", dir); err != nil {
+		t.Fatalf("%v\n%s", err, out)
+	}
+	leafPath := filepath.Join(hostDir, "host.crt")
+	leaf, err := os.ReadFile(leafPath)
+	if err != nil {
+		t.Fatal(err)
+	}
+	leaf = bytes.ReplaceAll(leaf, []byte("CERTIFICATE"), []byte("OTHER"))
+	if err := os.WriteFile(leafPath, leaf, 0600); err != nil {
+		t.Fatal(err)
+	}
+	if out, err := runCLI(t, "pki", "deploy", "-i", inventory, "--pki-dir", dir); err == nil || !strings.Contains(out, "CERTIFICATE") {
+		t.Fatal("deployment must reject the host certificate label")
+	}
+	mu.Lock()
+	defer mu.Unlock()
+	if len(caUploads) != 3 {
+		t.Fatalf("got %d ca.crt uploads, want three", len(caUploads))
+	}
+	for _, got := range caUploads {
+		if !bytes.Equal(got, caPEM) {
+			t.Fatal("ca.crt upload must contain only the CA certificate")
+		}
+	}
+	if len(uploads) != 2 {
+		t.Fatalf("got %d host.crt uploads, want two", len(uploads))
+	}
+	for i, got := range uploads {
+		if !bytes.Equal(got, want) {
+			t.Fatalf("host.crt upload %d has %d bytes, want the %d-byte chain", i+1, len(got), len(want))
+		}
+	}
+}
+
+func TestPKIRenewOfflineRoot(t *testing.T) {
+	testPKIRenewChain(t, true)
+}
+
+func testPKIRenewChain(t *testing.T, offline bool) {
+	t.Helper()
+	dir := pkiDir(t)
+	config := pkiConfig(t, "")
+	host := filepath.Join(dir, "hosts", "h1")
+	var old []byte
 	for _, args := range [][]string{
 		{"init-intermediate", "--recipient", "age1x"},
 		{"issue", "h1", "--config", config},
@@ -569,14 +774,28 @@ func TestPKIRenewOldChain(t *testing.T) {
 			t.Fatalf("%v\n%s", err, out)
 		}
 		if args[0] == "issue" {
-			if _, err := os.Stat(filepath.Join(dir, "hosts", "h1", "host.chain.crt")); err != nil {
+			var err error
+			old, err = os.ReadFile(filepath.Join(host, "host.crt"))
+			if err != nil {
 				t.Fatal(err)
+			}
+			if offline {
+				if err := os.Remove(filepath.Join(dir, "ca", "root.key.age")); err != nil {
+					t.Fatal(err)
+				}
 			}
 		}
 	}
-	host := filepath.Join(dir, "hosts", "h1")
-	if _, err := os.Stat(filepath.Join(host, "host.chain.crt")); !os.IsNotExist(err) {
-		t.Errorf("expected old chain to be absent: %v", err)
+	leaf, err := os.ReadFile(filepath.Join(host, "host.crt"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	chain, err := os.ReadFile(filepath.Join(host, "host.chain.crt"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if bytes.Equal(leaf, old) || !bytes.HasPrefix(chain, leaf) {
+		t.Fatal("chain must start with the new certificate")
 	}
 	if _, err := tls.LoadX509KeyPair(filepath.Join(host, "host.crt"), filepath.Join(host, "host.key.age")); err != nil {
 		t.Fatal(err)

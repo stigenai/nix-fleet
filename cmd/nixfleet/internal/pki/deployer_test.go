@@ -200,7 +200,11 @@ func (e *directorySetupExecutor) ExecSudoStdin(ctx context.Context, command stri
 
 func TestDeployDirectorySetup(t *testing.T) {
 	const setup = "sudo mkdir -p -- '/etc/nixfleet/pki' && sudo chmod -- 755 '/etc/nixfleet/pki'"
-	const certificate = "synthetic CA certificate"
+	ca, err := InitCA(&CAConfig{CommonName: "test CA"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	certificate := string(ca.CertPEM)
 	config := DefaultDeployConfig()
 	config.PKIDir = t.TempDir()
 	config.CAOnly = true
@@ -253,7 +257,11 @@ func TestDeployQuotesDestDir(t *testing.T) {
 	if err := os.Mkdir(filepath.Join(config.PKIDir, "ca"), 0700); err != nil {
 		t.Fatal(err)
 	}
-	if err := os.WriteFile(filepath.Join(config.PKIDir, "ca", "root.crt"), []byte("synthetic"), 0600); err != nil {
+	ca, err := InitCA(&CAConfig{CommonName: "test CA"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(config.PKIDir, "ca", "root.crt"), ca.CertPEM, 0600); err != nil {
 		t.Fatal(err)
 	}
 	client := &directorySetupExecutor{setupResult: &ssh.ExecResult{ExitCode: 1}}
