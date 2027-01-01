@@ -204,6 +204,9 @@ let
   registry = ''reg.io a'b"c;touch pwned$HOME%h'';
   lan = "1'0;touch pwned.$HOME.%h";
 
+  # A path that systemd accepts as a program word.
+  simple = "/srv/a b/$x/%h";
+
   # What systemd must run, and the data it must pass on.
   execCases = pkgs.writeText "exec-cases.json" (
     builtins.toJSON {
@@ -211,6 +214,7 @@ let
         url
         rev
         registry
+        simple
         ;
       dir = hostile;
       lanLine = " ${lan}.";
@@ -231,6 +235,9 @@ let
           MODEL_REVISION = lib.mkForce "r%h";
         };
       };
+      dsv4Simple = dsv4 { recipeDir = simple; };
+      glmSimple = glm { recipeDir = simple; };
+      tp2Simple = dsUser "tp2" simple;
       tp2 = dsUser "tp2" hostile;
       tp4 = dsUser "tp4" hostile;
       tp4Lan = dsAddr "${lan}.9";

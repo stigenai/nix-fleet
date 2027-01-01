@@ -34,12 +34,19 @@ env.update(REV=rev, IP_LINE=cases["lanLine"])
 
 
 def commands(unit, key):
-    """The argument vectors of each `key=` line."""
+    """The argument vectors of each `key=` line.
+
+    systemd expands "%" in all words. It expands "$" only in the arguments of an
+    Exec line, not in the program word and not in Environment=.
+    """
     text = unit.replace("\\\n", " ")
     for line in text.splitlines():
         if line.startswith(key + "="):
             value = line[len(key) + 1 :].lstrip("+-")
-            yield [a.replace("%%", "%").replace("$$", "$") for a in shlex.split(value)]
+            words = [a.replace("%%", "%") for a in shlex.split(value)]
+            if key.startswith("Exec"):
+                words[1:] = [a.replace("$$", "$") for a in words[1:]]
+            yield words
 
 
 def run(argv):
@@ -64,6 +71,20 @@ for name, recipe in [("dsv4", "dspark-recipe.service"), ("glm", "glm53-recipe.se
     check(name + " add", [c[-1] for c in calls if "add" in c], [url])
     check(name + " set-url", [c[-1] for c in calls if "set-url" in c], [url])
     check(name + " checkout", [c[-1] for c in calls if "checkout" in c], [rev])
+
+# The six start and stop lines whose program path holds option data.
+simple = cases["simple"]
+programs = []
+for case, unit, root, scripts in [
+    ("dsv4Simple", "dspark-dsv4.service", simple, ["start-deepseek-v4-flash-dspark.sh", "stop-deepseek-v4-flash-dspark.sh"]),
+    ("glmSimple", "glm53-flash.service", simple, ["start.sh", "stop.sh"]),
+    ("tp2Simple", "dsv41-tp2.service", "/home/" + simple + "/src/dsv41", ["start.sh", "stop.sh"]),
+]:
+    for key, script in zip(["ExecStart", "ExecStop"], scripts):
+        [argv] = commands(cases[case][unit], key)
+        programs.append((f"{case} {key}", argv, [f"{root}/{script}"]))
+wrong = [f"{label}: {actual!r} != {expected!r}" for label, actual, expected in programs if actual != expected]
+assert not wrong, "\n".join(wrong)
 
 dsv4 = cases["dsv4"]["dspark-dsv4.service"]
 check("dsv4 start", list(commands(dsv4, "ExecStart")), [[directory + "/start-deepseek-v4-flash-dspark.sh"]])
