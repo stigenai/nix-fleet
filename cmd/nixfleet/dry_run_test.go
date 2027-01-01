@@ -63,12 +63,18 @@ func TestCommandFlagsParse(t *testing.T) {
 // It returns the inventory file and the record, which the next call empties.
 // A command that contains a string in fail exits 1.
 func fakeHost(t *testing.T, fail ...string) (string, func() []string) {
+	t.Helper()
 	return fakeHostWithFailure(t, func(command string) bool {
 		return slices.ContainsFunc(fail, func(part string) bool { return strings.Contains(command, part) })
 	})
 }
 
 func fakeHostWithFailure(t *testing.T, fails func(string) bool) (string, func() []string) {
+	t.Helper()
+	return fakeHostWithInput(t, nil, fails)
+}
+
+func fakeHostWithInput(t *testing.T, input func(string, []byte), fails func(string) bool) (string, func() []string) {
 	t.Helper()
 	_, key, err := ed25519.GenerateKey(rand.Reader)
 	if err != nil {
@@ -116,10 +122,15 @@ func fakeHostWithFailure(t *testing.T, fails func(string) bool) (string, func() 
 					command := string(req.Payload[4:])
 					mu.Lock()
 					commands = append(commands, command)
-					commandFailed := fails(command)
+					commandFailed := fails != nil && fails(command)
 					mu.Unlock()
 					_ = req.Reply(true, nil)
-					_, _ = io.Copy(io.Discard, channel) // the client must finish its stdin
+					if input == nil {
+						_, _ = io.Copy(io.Discard, channel) // the client must finish its stdin
+					} else {
+						data, _ := io.ReadAll(channel)
+						input(command, data)
+					}
 					reply := fakeReply(command)
 					replies := fakeReplies
 					if server.User() == "sick" {

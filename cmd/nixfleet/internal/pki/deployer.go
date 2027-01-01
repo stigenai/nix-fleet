@@ -85,7 +85,7 @@ func (d *Deployer) Deploy(ctx context.Context, client deployExecer, host *invent
 	}
 
 	// Read CA certificate
-	caCertPEM, err := os.ReadFile(d.store.GetCACertPath())
+	caCertPEM, err := d.store.LoadPublicCACert()
 	if err != nil {
 		result.Error = fmt.Sprintf("reading CA certificate: %v", err)
 		return result
@@ -152,7 +152,7 @@ func (d *Deployer) Deploy(ctx context.Context, client deployExecer, host *invent
 
 		// Deploy host certificate
 		hostCertDest := d.config.DestDir + "/host.crt"
-		if err := DeployFileContent(ctx, client, hostCert.CertPEM, hostCertDest, "0644"); err != nil {
+		if err := DeployFileContent(ctx, client, hostCert.DeployPEM(), hostCertDest, "0644"); err != nil {
 			result.Error = fmt.Sprintf("deploying host cert: %v", err)
 			return result
 		}
@@ -222,14 +222,13 @@ func (d *Deployer) RenewCert(ctx context.Context, hostname string, sans []string
 		return nil, err
 	}
 
-	// Load CA
-	ca, err := d.store.LoadCA(ctx)
+	issuer, _, root, err := d.store.LoadIssuer(ctx)
 	if err != nil {
-		return nil, fmt.Errorf("loading CA: %w", err)
+		return nil, err
 	}
 
 	if len(sans) == 0 || validity == 0 {
-		old, err := d.trustedCertInfo(ca, hostname)
+		old, err := d.trustedCertInfo(hostname, root)
 		switch {
 		// With an explicit lifetime, a new host has no value to keep.
 		case errors.Is(err, fs.ErrNotExist) && validity != 0:
@@ -261,7 +260,7 @@ func (d *Deployer) RenewCert(ctx context.Context, hostname string, sans []string
 		Validity: validity,
 	}
 
-	cert, err := ca.IssueCert(req)
+	cert, err := issuer.IssueCert(req)
 	if err != nil {
 		return nil, fmt.Errorf("issuing certificate: %w", err)
 	}
@@ -277,7 +276,7 @@ func (d *Deployer) RenewCert(ctx context.Context, hostname string, sans []string
 // trustedCertInfo reads the old certificate of a host. A writer of the PKI
 // directory can change that file, so the root CA or its intermediate must have
 // signed it. It can be expired.
-func (d *Deployer) trustedCertInfo(ca *CA, hostname string) (*CertInfo, error) {
+func (d *Deployer) trustedCertInfo(hostname string, root *x509.Certificate) (*CertInfo, error) {
 	certPEM, err := os.ReadFile(d.store.GetHostCertPath(hostname))
 	if err != nil {
 		return nil, err
@@ -290,7 +289,7 @@ func (d *Deployer) trustedCertInfo(ca *CA, hostname string) (*CertInfo, error) {
 	if cert.IsCA || cert.Subject.CommonName != hostname {
 		return nil, fmt.Errorf("not a host certificate of %s", hostname)
 	}
-	if cert.CheckSignatureFrom(ca.Certificate) != nil {
+	if cert.CheckSignatureFrom(root) != nil {
 		interPEM, err := os.ReadFile(d.store.GetIntermediateCertPath())
 		if err != nil {
 			// Use %v: with %w, RenewCert reads this as a missing old certificate.
@@ -300,7 +299,7 @@ func (d *Deployer) trustedCertInfo(ca *CA, hostname string) (*CertInfo, error) {
 		if err != nil {
 			return nil, fmt.Errorf("intermediate CA: %w", err)
 		}
-		if err := inter.CheckSignatureFrom(ca.Certificate); err != nil {
+		if err := inter.CheckSignatureFrom(root); err != nil {
 			return nil, fmt.Errorf("the root CA did not sign the intermediate CA: %w", err)
 		}
 		if err := cert.CheckSignatureFrom(inter); err != nil {

@@ -2,6 +2,7 @@
 package pki
 
 import (
+	"bytes"
 	"crypto"
 	"crypto/ecdsa"
 	"crypto/elliptic"
@@ -318,6 +319,34 @@ type IssuedCert struct {
 	NotAfter   time.Time
 	SANs       []string
 	Thumbprint string
+}
+
+// DeployPEM returns only valid certificate blocks from the leaf or matching chain.
+func (c *IssuedCert) DeployPEM() []byte {
+	bundle := c.CertPEM
+	if bytes.HasPrefix(c.ChainPEM, c.CertPEM) {
+		bundle = c.ChainPEM
+	}
+	return certificatePEM(bundle)
+}
+
+func certificatePEM(bundle []byte) []byte {
+	var certificates []byte
+	for {
+		block, rest := pem.Decode(bundle)
+		if block == nil {
+			break
+		}
+		bundle = rest
+		if block.Type != "CERTIFICATE" {
+			continue
+		}
+		if _, err := x509.ParseCertificate(block.Bytes); err != nil {
+			continue
+		}
+		certificates = append(certificates, pem.EncodeToMemory(&pem.Block{Type: "CERTIFICATE", Bytes: block.Bytes})...)
+	}
+	return certificates
 }
 
 // CertInstallSpec defines how/where to install a certificate on a host

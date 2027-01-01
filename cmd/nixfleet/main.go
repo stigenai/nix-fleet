@@ -4489,27 +4489,9 @@ Examples:
 				return fmt.Errorf("CA not initialized. Run 'nixfleet pki init' first")
 			}
 
-			// Determine which CA to use for signing
-			// Prefer intermediate CA if available, otherwise use root
-			var issuer interface {
-				IssueCert(req *pki.CertRequest) (*pki.IssuedCert, error)
-			}
-			var signerName string
-
-			if store.IntermediateCAExists() {
-				ica, err := store.LoadIntermediateCA(ctx)
-				if err != nil {
-					return fmt.Errorf("loading intermediate CA: %w", err)
-				}
-				issuer = ica
-				signerName = "intermediate CA"
-			} else {
-				ca, err := store.LoadCA(ctx)
-				if err != nil {
-					return fmt.Errorf("loading CA: %w", err)
-				}
-				issuer = ca
-				signerName = "root CA"
+			issuer, signerName, _, err := store.LoadIssuer(ctx)
+			if err != nil {
+				return err
 			}
 
 			// Parse validity using helper
@@ -4765,8 +4747,7 @@ Example:
 				return fmt.Errorf("CA not initialized. Run 'nixfleet pki init' first")
 			}
 
-			caCertPath := store.GetCACertPath()
-			certPEM, err := os.ReadFile(caCertPath)
+			certPEM, err := store.LoadPublicCACert()
 			if err != nil {
 				return fmt.Errorf("reading CA certificate: %w", err)
 			}
@@ -4809,8 +4790,7 @@ Examples:
 				return fmt.Errorf("CA not initialized. Run 'nixfleet pki init' first")
 			}
 
-			caCertPath := store.GetCACertPath()
-			certPEM, err := os.ReadFile(caCertPath)
+			certPEM, err := store.LoadPublicCACert()
 			if err != nil {
 				return fmt.Errorf("reading CA certificate: %w", err)
 			}
@@ -4934,8 +4914,7 @@ Examples:
 			}
 
 			// Read CA certificate
-			caCertPath := store.GetCACertPath()
-			caCertPEM, err := os.ReadFile(caCertPath)
+			caCertPEM, err := store.LoadPublicCACert()
 			if err != nil {
 				return fmt.Errorf("reading CA certificate: %w", err)
 			}
@@ -5020,7 +4999,7 @@ Examples:
 
 						// Deploy host certificate
 						hostCertDest := destDir + "/host.crt"
-						if err := pki.DeployFileContent(ctx, client, hostCert.CertPEM, hostCertDest, "0644"); err != nil {
+						if err := pki.DeployFileContent(ctx, client, hostCert.DeployPEM(), hostCertDest, "0644"); err != nil {
 							fmt.Printf("  Failed to deploy host cert: %v\n", err)
 							failedCount++
 							continue
@@ -5083,6 +5062,7 @@ It also skips, with a warning, a directory whose name is not a valid host name.
 With hostnames, renews certificates for the specified hosts.
 A renewed certificate keeps the lifetime of the old one, unless you set --validity.
 The new certificate cannot end after the CA that signs it.
+If an intermediate CA exists, it signs the new certificate, as with pki issue.
 
 Examples:
   nixfleet pki renew --recipient <public-key> --days 30
@@ -5501,7 +5481,7 @@ Examples:
 				}
 
 				// Get CA cert for chain
-				caCertPEM, err := os.ReadFile(store.GetCACertPath())
+				caCertPEM, err := store.LoadPublicCACert()
 				if err != nil {
 					return fmt.Errorf("reading CA certificate: %w", err)
 				}
