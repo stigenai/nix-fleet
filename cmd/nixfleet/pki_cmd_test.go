@@ -421,6 +421,52 @@ func TestPKIInstallTimerPathPolicy(t *testing.T) {
 	}
 }
 
+func TestPKIStatusSANs(t *testing.T) {
+	for _, tc := range []struct {
+		name string
+		sans []string
+		want string
+	}{
+		{"newline", []string{"x\nh2 forged"}, `h1, "x\nh2 forged"`},
+		{"escape", []string{"x\x1b[2Kb"}, `h1, "x\x1b[2Kb"`},
+		{"delete", []string{"x\x7fy"}, `h1, "x\x7fy"`},
+		{"escaped limit", []string{"x\n12345678901234567"}, `h1, "x\n12345678901234...`},
+		{"printable", []string{"web.test", "192.0.2.1"}, "h1, web.test, 192.0.2.1"},
+		{"exact limit", []string{"123456789012345678901"}, "h1, 123456789012345678901"},
+		{"over limit", []string{"1234567890123456789012"}, "h1, 123456789012345678..."},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			dir := pkiDir(t)
+			store := pki.NewStore(dir, []string{"age1x"}, nil)
+			ca, err := store.LoadCA(t.Context())
+			if err != nil {
+				t.Fatal(err)
+			}
+			cert, err := ca.IssueCert(&pki.CertRequest{
+				Hostname: "h1",
+				SANs:     tc.sans,
+				Validity: 24 * time.Hour,
+			})
+			if err != nil {
+				t.Fatal(err)
+			}
+			if err := store.SaveHostCert(cert); err != nil {
+				t.Fatal(err)
+			}
+			out, err := runCLI(t, "pki", "status", "--pki-dir", dir)
+			if err != nil {
+				t.Fatal(err)
+			}
+			_, rows, _ := strings.Cut(out, "\n"+strings.Repeat("-", 90)+"\n")
+			if strings.Count(rows, "\n") != 1 || !strings.HasPrefix(rows, "h1 ") || strings.Contains(out, "ERROR") ||
+				strings.Contains(out, "\nh2 forged") || strings.ContainsAny(out, "\x1b\x7f") ||
+				!strings.HasSuffix(rows, " "+tc.want+"\n") {
+				t.Errorf("status = %q, want one h1 row with SAN column %q", out, tc.want)
+			}
+		})
+	}
+}
+
 func pkiDir(t *testing.T) string {
 	t.Helper()
 	// rootCmd() resets the global flags that a run leaves set.
@@ -891,6 +937,54 @@ func TestPKIRenewWarnsAboutInvalidDirectory(t *testing.T) {
 	}
 	if got, err := os.ReadFile(legacyCert); err != nil || !bytes.Equal(got, cert) {
 		t.Fatalf("legacy certificate changed: %v", err)
+	}
+}
+
+func TestPKIOutputQuotesDirectoryNames(t *testing.T) {
+	const raw, quoted = "h1\nextra", "h1\\nextra"
+	for _, tc := range []struct{ name, from, to string }{
+		{"renew", "h1", raw},
+		{"renew_argument", "h1", raw},
+		{"status_host", "h1", raw},
+		{"status_certificate", "h1/host.crt", "h1/" + raw + ".crt"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			dir := pkiDir(t)
+			if out, err := runCLI(t, "pki", "issue", "h1", "--pki-dir", dir, "--recipient", "age1x"); err != nil {
+				t.Fatalf("%v\n%s", err, out)
+			}
+			if err := os.Rename(filepath.Join(dir, "hosts", tc.from), filepath.Join(dir, "hosts", tc.to)); err != nil {
+				t.Fatal(err)
+			}
+			switch tc.name {
+			case "renew":
+				var warnings bytes.Buffer
+				writer := log.Writer()
+				t.Cleanup(func() { log.SetOutput(writer) })
+				log.SetOutput(&warnings)
+				before := fileTree(t, dir)
+				out, err := runCLI(t, "pki", "renew", "--days", "400", "--pki-dir", dir)
+				if err != nil || !strings.Contains(out, "No certificates need renewal") || strings.Contains(out+warnings.String(), raw) {
+					t.Errorf("renew = %q, %v, warning = %q", out, err, &warnings)
+				}
+				if !strings.Contains(warnings.String(), "invalid host name \""+quoted+"\"") {
+					t.Errorf("warning = %q, want the quoted name", &warnings)
+				}
+				if !maps.Equal(before, fileTree(t, dir)) {
+					t.Error("PKI files changed")
+				}
+			case "renew_argument":
+				out, err := runCLI(t, "pki", "renew", "--force", "--pki-dir", dir, raw)
+				if err == nil || !strings.Contains(err.Error(), "invalid host name \""+quoted+"\"") || strings.Contains(out+err.Error(), raw) {
+					t.Errorf("renew = %q, %v", out, err)
+				}
+			default:
+				out, err := runCLI(t, "pki", "status", "--pki-dir", dir)
+				if err != nil || strings.Contains(out, raw) || !strings.Contains(out, quoted+"\"") || !strings.Contains(out, "ERROR") {
+					t.Errorf("status = %q, %v", out, err)
+				}
+			}
+		})
 	}
 }
 

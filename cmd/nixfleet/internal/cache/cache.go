@@ -206,7 +206,13 @@ trusted-public-keys = %s
 	}
 
 	// Restart nix-daemon via launchctl
-	_, _ = client.ExecSudo(ctx, "launchctl kickstart -k system/org.nixos.nix-daemon")
+	result, err = client.ExecSudo(ctx, "launchctl kickstart -k system/org.nixos.nix-daemon")
+	if err != nil {
+		return fmt.Errorf("failed to restart nix-daemon: %w", err)
+	}
+	if result.ExitCode != 0 {
+		return fmt.Errorf("failed to restart nix-daemon: %s", result.Stderr)
+	}
 
 	return nil
 }
@@ -284,7 +290,7 @@ func execLocalCommand(ctx context.Context, cmdStr string) LocalCommandResult {
 
 	result := LocalCommandResult{
 		Stdout: stdout.String(),
-		Stderr: stderr.String(),
+		Stderr: ssh.CleanText(stderr.String()),
 	}
 
 	if err != nil {

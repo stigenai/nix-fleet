@@ -5,6 +5,7 @@ import (
 	"encoding/hex"
 	"os"
 	"path/filepath"
+	"strings"
 	"testing"
 
 	"github.com/nixfleet/nixfleet/internal/inventory"
@@ -12,6 +13,23 @@ import (
 )
 
 func strptr(s string) *string { return &s }
+
+func TestStateAdoptBuildFailure(t *testing.T) {
+	t.Cleanup(func() { rootCmd() })
+	inventory, _ := fakeHost(t)
+	for _, args := range [][]string{nil, {"--dry-run"}} {
+		out, err := runCLI(t, append([]string{"-i", inventory, "-f", t.TempDir(), "state", "adopt"}, args...)...)
+		if !strings.Contains(out, "ERROR building config") {
+			t.Fatalf("state adopt %v did not reach the build failure: %v\n%s", args, err, out)
+		}
+		if err == nil || !strings.Contains(err.Error(), "1 host(s) failed") {
+			t.Errorf("state adopt %v returned %v, want an error for one failed host", args, err)
+		}
+		if !strings.Contains(out, "Adopted 0 host(s), skipped 0, failed 1") {
+			t.Errorf("state adopt %v summary has incorrect counts:\n%s", args, out)
+		}
+	}
+}
 
 func TestExpectedManagedFiles(t *testing.T) {
 	text := "iscsi_tcp\n"

@@ -49,6 +49,36 @@ func (f *fakeExec) ran(substr string) bool {
 
 func ok(stdout string) *ssh.ExecResult { return &ssh.ExecResult{Stdout: stdout} }
 
+func TestDeleteHelmChartReportsFailedDeletes(t *testing.T) {
+	for _, tc := range []struct {
+		fail                string
+		wantError           bool
+		wantNamespaceDelete bool
+	}{
+		{"delete chart", true, false},
+		{"delete namespace", true, true},
+		{"delete secret", false, true},
+	} {
+		t.Run(tc.fail, func(t *testing.T) {
+			f := &fakeExec{responses: []fakeResponse{
+				{match: "get chart", result: ok("attic")},
+				{match: tc.fail, result: &ssh.ExecResult{ExitCode: 1, Stderr: "denied"}},
+			}}
+			err := NewReconciler().deleteHelmChart(context.Background(), f, "attic")
+			if tc.wantError {
+				if err == nil || !strings.Contains(err.Error(), "exit 1: denied") {
+					t.Errorf("deleteHelmChart error = %v, want exit 1 and stderr", err)
+				}
+			} else if err != nil {
+				t.Errorf("deleteHelmChart: %v", err)
+			}
+			if !f.ran("delete chart") || f.ran("delete namespace") != tc.wantNamespaceDelete {
+				t.Errorf("unexpected command sequence: %v", f.calls)
+			}
+		})
+	}
+}
+
 // A namespace must not be deleted when the pod listing failed. The old code
 // piped through `wc -l`, so kubectl's failure became a count of "0" and the
 // namespace was deleted along with whatever was still running in it.

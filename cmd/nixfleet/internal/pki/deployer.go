@@ -91,7 +91,8 @@ func (d *Deployer) Deploy(ctx context.Context, client deployExecer, host *invent
 	}
 
 	// Create PKI directory
-	mkdirCmd := fmt.Sprintf("sudo mkdir -p %s && sudo chmod 755 %s", d.config.DestDir, d.config.DestDir)
+	dir := ssh.ShellQuote(d.config.DestDir)
+	mkdirCmd := fmt.Sprintf("sudo mkdir -p -- %s && sudo chmod -- 755 %s", dir, dir)
 	setupResult, err := client.Exec(ctx, mkdirCmd)
 	if err != nil {
 		result.Error = fmt.Sprintf("creating directory: %v", err)
@@ -357,11 +358,11 @@ func DeployFileContent(ctx context.Context, client fileExecer, content []byte, d
 umask 077
 dest=%s
 [ ! -d "$dest" ]
-tmp=$(mktemp "${dest}.tmp.XXXXXX")
-trap 'rm -f "$tmp"' EXIT HUP INT TERM
+tmp=$(mktemp -- "${dest}.tmp.XXXXXX")
+trap 'rm -f -- "$tmp"' EXIT HUP INT TERM
 cat > "$tmp"
-chmod %s "$tmp"
-mv -f "$tmp" "$dest"`, ssh.ShellQuote(destPath), ssh.ShellQuote(mode))
+chmod -- %s "$tmp"
+mv -f -- "$tmp" "$dest"`, ssh.ShellQuote(destPath), ssh.ShellQuote(mode))
 	result, err := client.ExecSudoStdin(ctx, command, content)
 	if err != nil {
 		return err
@@ -380,7 +381,7 @@ func (d *Deployer) updateSystemTrust(ctx context.Context, client trustExecer, ba
 	var updateCmd string
 	switch inventory.NormalizeBase(base) {
 	case inventory.BaseUbuntu:
-		updateCmd = fmt.Sprintf("sudo cp %s /usr/local/share/ca-certificates/nixfleet-ca.crt && sudo update-ca-certificates", ssh.ShellQuote(caCertPath))
+		updateCmd = fmt.Sprintf("sudo cp -- %s /usr/local/share/ca-certificates/nixfleet-ca.crt && sudo update-ca-certificates", ssh.ShellQuote(caCertPath))
 	case inventory.BaseNixOS, inventory.BaseDarwin:
 		// NixOS/darwin handle this via configuration, not runtime commands
 		return nil
