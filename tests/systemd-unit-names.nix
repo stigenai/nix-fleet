@@ -99,6 +99,8 @@ mkCheck "systemd-unit-names" (
     "a.device"
     "a.scope"
     "a.service.d/b.conf"
+    "a/service"
+    "aservice"
   ]
   // rows "accepted unit" unitNames true [
     "a.service"
@@ -185,6 +187,7 @@ mkCheck "systemd-unit-names" (
     "glm53-flash"
     "dsv41-tp2"
     "a.b_c"
+    "a"
   ]
   // {
     "probe first character" = acceptedChars (char: probes "${char}a") == digits + upper + "_" + lower;
