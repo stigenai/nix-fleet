@@ -63,6 +63,12 @@ func TestCommandFlagsParse(t *testing.T) {
 // It returns the inventory file and the record, which the next call empties.
 // A command that contains a string in fail exits 1.
 func fakeHost(t *testing.T, fail ...string) (string, func() []string) {
+	return fakeHostWithFailure(t, func(command string) bool {
+		return slices.ContainsFunc(fail, func(part string) bool { return strings.Contains(command, part) })
+	})
+}
+
+func fakeHostWithFailure(t *testing.T, fails func(string) bool) (string, func() []string) {
 	t.Helper()
 	_, key, err := ed25519.GenerateKey(rand.Reader)
 	if err != nil {
@@ -110,6 +116,7 @@ func fakeHost(t *testing.T, fail ...string) (string, func() []string) {
 					command := string(req.Payload[4:])
 					mu.Lock()
 					commands = append(commands, command)
+					commandFailed := fails(command)
 					mu.Unlock()
 					_ = req.Reply(true, nil)
 					_, _ = io.Copy(io.Discard, channel) // the client must finish its stdin
@@ -134,7 +141,7 @@ func fakeHost(t *testing.T, fail ...string) (string, func() []string) {
 					}
 					_, _ = io.WriteString(channel, reply)
 					var status uint32
-					if failed || slices.ContainsFunc(fail, func(part string) bool { return strings.Contains(command, part) }) {
+					if failed || commandFailed {
 						status = 1
 					}
 					_, _ = channel.SendRequest("exit-status", false, binary.BigEndian.AppendUint32(nil, status))
@@ -237,6 +244,45 @@ func runCLI(t *testing.T, args ...string) (string, error) {
 		t.Fatal(err)
 	}
 	return string(printed), runErr
+}
+
+func TestKairosOSUpdateCheckWarnsOnStateFailure(t *testing.T) {
+	t.Cleanup(func() { rootCmd() })
+	fakeReplies = [][2]string{
+		{"kairos-agent state", "boot: active_boot\nkairos:\n  version: v4.9.4\n"},
+		{"boot_id", "new-boot\n"},
+		{"cat " + state.StatePath, `{"kairos":{"staged_image":"example.invalid/kairos:v4.9.4","staged_boot_id":"old-boot"}}`},
+	}
+	t.Cleanup(func() { fakeReplies = nil })
+	for _, operation := range []string{"read", "save"} {
+		t.Run(operation, func(t *testing.T) {
+			reads := 0
+			inv, _ := fakeHostWithFailure(t, func(command string) bool {
+				if strings.Contains(command, "NIXFLEET_STATE") {
+					return operation == "save"
+				}
+				if strings.Contains(command, "cat "+state.StatePath) {
+					reads++
+					return operation == "read" && reads == 3
+				}
+				return false
+			})
+			data, err := os.ReadFile(inv)
+			if err != nil {
+				t.Fatal(err)
+			}
+			if err := os.WriteFile(inv, []byte(strings.ReplaceAll(string(data), "base: ubuntu", "base: kairos")), 0600); err != nil {
+				t.Fatal(err)
+			}
+			out, err := runCLI(t, "-i", inv, "-f", t.TempDir(), "os-update", "check")
+			if err != nil {
+				t.Fatalf("os-update check: %v\n%s", err, out)
+			}
+			if want := "Warning: h1: could not " + operation + " host state"; !strings.Contains(out, want) {
+				t.Errorf("want %q in output:\n%s", want, out)
+			}
+		})
+	}
 }
 
 func TestDryRunSendsNoHostWrite(t *testing.T) {
