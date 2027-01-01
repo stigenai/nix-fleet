@@ -137,6 +137,9 @@ func TestRenewCertRefusesBadIntermediate(t *testing.T) {
 	for _, tc := range []struct{ name, want string }{
 		{"cert", "loading intermediate CA"},
 		{"key", "loading intermediate CA"},
+		{"missing-cert", "loading intermediate CA"},
+		{"missing-key", "loading intermediate CA"},
+		{"inspect-error", "loading intermediate CA"},
 		{"root", "the root CA did not sign the intermediate CA"},
 		{"mismatch", "doesn't match parent's PublicKey"},
 		{"expiry", "expires too soon"},
@@ -169,6 +172,24 @@ func TestRenewCertRefusesBadIntermediate(t *testing.T) {
 			}
 			if err := d.store.SaveIntermediateCA(ica); err != nil {
 				t.Fatal(err)
+			}
+			switch tc.name {
+			case "missing-cert", "missing-key":
+				name := "intermediate.crt"
+				if tc.name == "missing-key" {
+					name = "intermediate.key.age"
+				}
+				if err := os.Remove(filepath.Join(d.store.baseDir, "ca", name)); err != nil {
+					t.Fatal(err)
+				}
+			case "inspect-error":
+				dir := filepath.Join(d.store.baseDir, "ca")
+				if err := os.Rename(dir, dir+"-saved"); err != nil {
+					t.Fatal(err)
+				}
+				if err := os.Symlink("ca", dir); err != nil {
+					t.Fatal(err)
+				}
 			}
 			before := tree(t, d.store.baseDir)
 			_, err = d.RenewCert(t.Context(), "h1", []string{"a.example.com"}, 48*time.Hour)
@@ -239,37 +260,24 @@ func TestRenewCertRefusesBadRoot(t *testing.T) {
 }
 
 func TestRenewCertRootOnly(t *testing.T) {
-	for _, name := range []string{"none", "cert-only"} {
-		t.Run(name, func(t *testing.T) {
-			d, ca := renewFixture(t)
-			if name == "cert-only" {
-				ica, err := ca.InitIntermediateCA(DefaultIntermediateCAConfig())
-				if err != nil {
-					t.Fatal(err)
-				}
-				if err := os.WriteFile(d.store.GetIntermediateCertPath(), ica.CertPEM, 0600); err != nil {
-					t.Fatal(err)
-				}
-			}
-			old, err := ca.IssueCert(&CertRequest{Hostname: "h1"})
-			if err != nil {
-				t.Fatal(err)
-			}
-			old.ChainPEM = old.CertPEM
-			if err := d.store.SaveHostCert(old); err != nil {
-				t.Fatal(err)
-			}
-			cert, err := d.RenewCert(t.Context(), "h1", nil, 0)
-			if err != nil {
-				t.Fatal(err)
-			}
-			if err := ca.Verify(cert.CertPEM); err != nil {
-				t.Fatal(err)
-			}
-			if _, err := os.Stat(filepath.Join(d.store.baseDir, "hosts", "h1", "host.chain.crt")); !os.IsNotExist(err) {
-				t.Fatalf("expected no chain file, got %v", err)
-			}
-		})
+	d, ca := renewFixture(t)
+	old, err := ca.IssueCert(&CertRequest{Hostname: "h1"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	old.ChainPEM = old.CertPEM
+	if err := d.store.SaveHostCert(old); err != nil {
+		t.Fatal(err)
+	}
+	cert, err := d.RenewCert(t.Context(), "h1", nil, 0)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := ca.Verify(cert.CertPEM); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := os.Stat(filepath.Join(d.store.baseDir, "hosts", "h1", "host.chain.crt")); !os.IsNotExist(err) {
+		t.Fatalf("expected no chain file, got %v", err)
 	}
 }
 
