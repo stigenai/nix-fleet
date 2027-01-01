@@ -246,6 +246,9 @@ func TestRenewCertRefusesBadIntermediate(t *testing.T) {
 				})
 			}
 			_, err = d.RenewCert(t.Context(), "h1", []string{"a.example.com"}, 48*time.Hour)
+			if tc.name == "missing-cert" && !errors.Is(err, fs.ErrNotExist) {
+				t.Errorf("want missing intermediate certificate cause, got %v", err)
+			}
 			if tc.name == "expiry" {
 				err = errors.Unwrap(err)
 			}
