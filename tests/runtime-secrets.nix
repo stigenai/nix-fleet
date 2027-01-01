@@ -104,7 +104,8 @@ let
       && !(lib.hasInfix "-hmac" pullScript);
     "inline webhook signs without an argv key" =
       lib.hasInfix (builtins.readFile ../cmd/nixfleet/internal/pullmode/webhook-sign.sh) inlinePullScript
-      && lib.hasInfix "| webhook_signature)" inlinePullScript
+      && lib.hasInfix ''signature=$(echo -n "$payload" | webhook_signature) || { log "WARNING: webhook signer failed, notification not sent"; return 0; }'' inlinePullScript
+      && !(lib.hasInfix "local signature=" inlinePullScript)
       && !(lib.hasInfix "-hmac" inlinePullScript);
 
     "runtime Dolt config is not a managed store file" = !(secure.files ? "/etc/dolt/server.yaml");
