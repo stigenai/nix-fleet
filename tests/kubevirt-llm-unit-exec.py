@@ -66,3 +66,54 @@ def check_bind(unit, root, shell):
 fixtures = json.loads(Path(sys.argv[1]).read_text())
 check_bind(fixtures["kubevirt"], fixtures["punctuation"], sys.argv[2])
 check_bind(fixtures["kubevirtDefault"], "/var/lib/k0s/kubelet", sys.argv[2])
+
+
+def environment(unit):
+    return [shlex.split(literal(value, "%")) for value in lines(unit, "Environment")]
+
+
+unit = fixtures["llm"]
+path = fixtures["punctuation"]
+binary = fixtures["binary"]
+assert [literal(value, "%") for value in lines(unit, "Description")] == ["a %h b"]
+assert environment(unit) == [[f"LD_LIBRARY_PATH={path}"], [f"A={path}"], ["B=b"]]
+probe, = lines(unit, "ExecStartPre")
+assert probe.startswith(":")
+assert command(probe)[-1] == binary
+start, = lines(unit, "ExecStart")
+words = command(start)
+assert words[0] == binary
+for flag in ("--model", "--model-draft", "--cache-type-k", "--cache-type-v"):
+    assert words[words.index(flag) + 1] == path
+assert words[-2:] == ["--pooling", "last"]
+
+default = fixtures["llmDefault"]
+assert lines(default, "Description") == ["llama.cpp ROCm (test)"]
+start, = lines(default, "ExecStart")
+assert command(start) == [
+    "/opt/llama-rocm-master/llama-server", "--model", "/model.gguf",
+    "--host", "0.0.0.0", "--port", "8080", "--ctx-size", "131072",
+    "--batch-size", "2048", "--ubatch-size", "2048", "--cache-type-k", "q4_0",
+    "--cache-type-v", "q4_0", "--threads", "8", "--threads-batch", "16",
+    "-ngl", "99", "--parallel", "1", "--flash-attn", "on", "--jinja",
+    "--cache-reuse", "256",
+]
+probe, = lines(default, "ExecStartPre")
+assert command(probe) == [
+    "/bin/bash", "-o", "pipefail", "-c",
+    'for _ in {1..30}; do "$1" --list-devices | grep -E "^  ROCm[0-9]+:" >/dev/null && exit 0; '
+    'sleep 1; done; echo "No ROCm device found" >&2; exit 1',
+    "rocm-probe", "/opt/llama-rocm-master/llama-server",
+]
+library = [
+    "LD_LIBRARY_PATH=/opt/llama-rocm-master:/opt/rocm-10.1/lib:"
+    "/opt/rocm-10.1/lib/rocm_sysdeps/lib:/opt/rocm-10.1/lib/llvm/lib:"
+    "/opt/rocm-10.1/lib/host-math/lib"
+]
+assert environment(default) == [
+    library, ["GGML_CUDA_FORCE_MMQ=1"], ["GPU_MAX_HW_QUEUES=8"],
+    ["HIP_FORCE_DEV_KERNARG=1"], ["HSA_ENABLE_SDMA=0"],
+]
+assert environment(fixtures["llmEmpty"]) == [library]
+assert environment(fixtures["llmForced"]) == [library, ["A=forced"]]
+assert environment(fixtures["llmMerged"]) == [library, ["A=first"], ["B=second"]]
