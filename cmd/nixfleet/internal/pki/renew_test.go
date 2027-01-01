@@ -544,10 +544,21 @@ func TestRenewCertRefusesUntrustedOldCert(t *testing.T) {
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			writeOldCert(t, d, tc.old)
+			keyPath := filepath.Join(d.store.baseDir, "ca", "intermediate.key.age")
+			if err := os.Remove(keyPath); err != nil && !os.IsNotExist(err) {
+				t.Fatal(err)
+			}
 			if err := os.RemoveAll(d.store.GetIntermediateCertPath()); err != nil {
 				t.Fatal(err)
 			}
 			if tc.inter != nil {
+				key := ica.KeyPEM
+				if tc.name == "other intermediate" {
+					key = rogueInter.KeyPEM
+				}
+				if err := os.WriteFile(keyPath, key, 0600); err != nil {
+					t.Fatal(err)
+				}
 				if err := os.WriteFile(d.store.GetIntermediateCertPath(), tc.inter, 0644); err != nil {
 					t.Fatal(err)
 				}
@@ -590,7 +601,7 @@ func TestRenewCertTrustedOldCert(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if err := os.WriteFile(d.store.GetIntermediateCertPath(), ica.CertPEM, 0644); err != nil {
+	if err := d.store.SaveIntermediateCA(ica); err != nil {
 		t.Fatal(err)
 	}
 	fromInter, err := ica.IssueCert(&CertRequest{Hostname: "h1", SANs: []string{"a.example.com"}, Validity: lifetime})
