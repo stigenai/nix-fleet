@@ -455,7 +455,7 @@ notify() {
     {{if or .WebhookSecret .WebhookSecretFile}}
     {{if .WebhookSecretFile}}
     local signature
-    signature=$(printf '%s' "$payload" | nixfleet pull-mode webhook-signature --secret-file {{shellQuote .WebhookSecretFile}}) || return 1
+    signature=$(printf '%s' "$payload" | nixfleet pull-mode webhook-signature --secret-file {{shellQuote .WebhookSecretFile}}) || { log "WARNING: webhook signer failed, notification not sent"; return 0; }
     {{else}}
     local signature=$(echo -n "$payload" | webhook_signature)
     {{end}}
