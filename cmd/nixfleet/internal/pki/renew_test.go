@@ -38,7 +38,7 @@ func (u certUploads) ExecSudoStdin(_ context.Context, command string, data []byt
 func TestDeploySendsChain(t *testing.T) {
 	d, ca := renewFixture(t)
 	d.config = DefaultDeployConfig()
-	for _, name := range []string{"matching", "mixed", "missing", "stale"} {
+	for _, name := range []string{"matching", "mixed", "missing", "stale", "wrong-label"} {
 		t.Run(name, func(t *testing.T) {
 			cert, err := ca.IssueCert(&CertRequest{Hostname: name})
 			if err != nil {
@@ -46,6 +46,11 @@ func TestDeploySendsChain(t *testing.T) {
 			}
 			want := cert.CertPEM
 			switch name {
+			case "wrong-label":
+				block, _ := pem.Decode(cert.CertPEM)
+				block.Type = "OTHER"
+				cert.CertPEM = pem.EncodeToMemory(block)
+				cert.ChainPEM = append(bytes.Clone(cert.CertPEM), ca.CertPEM...)
 			case "matching", "mixed":
 				cert.ChainPEM = append(bytes.Clone(cert.CertPEM), ca.CertPEM...)
 				want = cert.ChainPEM
@@ -67,6 +72,17 @@ func TestDeploySendsChain(t *testing.T) {
 			}
 			uploads := certUploads{}
 			result := d.Deploy(t.Context(), uploads, &inventory.Host{Name: name})
+			if name == "wrong-label" {
+				if result.Success || !strings.Contains(result.Error, "CERTIFICATE") {
+					t.Fatal("deployment must reject the host certificate label")
+				}
+				for command := range uploads {
+					if strings.Contains(command, "/host.crt'") || strings.Contains(command, "/host.key'") {
+						t.Fatal("deployment must preserve the host certificate and key")
+					}
+				}
+				return
+			}
 			if !result.Success {
 				t.Fatal(result.Error)
 			}

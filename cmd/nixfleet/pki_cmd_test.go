@@ -629,6 +629,18 @@ func TestPKIDeploySendsChain(t *testing.T) {
 	if out, err := runCLI(t, "pki", "deploy", "-i", inventory, "--pki-dir", dir); err != nil {
 		t.Fatalf("%v\n%s", err, out)
 	}
+	leafPath := filepath.Join(hostDir, "host.crt")
+	leaf, err := os.ReadFile(leafPath)
+	if err != nil {
+		t.Fatal(err)
+	}
+	leaf = bytes.ReplaceAll(leaf, []byte("CERTIFICATE"), []byte("OTHER"))
+	if err := os.WriteFile(leafPath, leaf, 0600); err != nil {
+		t.Fatal(err)
+	}
+	if out, err := runCLI(t, "pki", "deploy", "-i", inventory, "--pki-dir", dir); err == nil || !strings.Contains(out, "CERTIFICATE") {
+		t.Fatal("deployment must reject the host certificate label")
+	}
 	mu.Lock()
 	defer mu.Unlock()
 	if len(uploads) != 2 {
