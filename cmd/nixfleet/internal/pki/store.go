@@ -165,6 +165,33 @@ func (s *Store) LoadIntermediateCA(ctx context.Context) (*IntermediateCA, error)
 	return LoadIntermediateCA(certPEM, keyPEM, rootCertPEM)
 }
 
+type Issuer interface {
+	IssueCert(*CertRequest) (*IssuedCert, error)
+}
+
+// LoadIssuer prefers an intermediate CA signed by the root CA.
+func (s *Store) LoadIssuer(ctx context.Context) (Issuer, string, error) {
+	if s.IntermediateCAExists() {
+		ica, err := s.LoadIntermediateCA(ctx)
+		if err != nil {
+			return nil, "", fmt.Errorf("loading intermediate CA: %w", err)
+		}
+		root, err := ica.GetRootCertificate()
+		if err != nil {
+			return nil, "", fmt.Errorf("loading intermediate CA: %w", err)
+		}
+		if err := ica.Certificate.CheckSignatureFrom(root); err != nil {
+			return nil, "", fmt.Errorf("the root CA did not sign the intermediate CA: %w", err)
+		}
+		return ica, "intermediate CA", nil
+	}
+	ca, err := s.LoadCA(ctx)
+	if err != nil {
+		return nil, "", fmt.Errorf("loading CA: %w", err)
+	}
+	return ca, "root CA", nil
+}
+
 // GetIntermediateCertPath returns the path to the intermediate CA certificate
 func (s *Store) GetIntermediateCertPath() string {
 	return filepath.Join(s.baseDir, "ca", "intermediate.crt")

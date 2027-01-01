@@ -4486,27 +4486,9 @@ Examples:
 				return fmt.Errorf("CA not initialized. Run 'nixfleet pki init' first")
 			}
 
-			// Determine which CA to use for signing
-			// Prefer intermediate CA if available, otherwise use root
-			var issuer interface {
-				IssueCert(req *pki.CertRequest) (*pki.IssuedCert, error)
-			}
-			var signerName string
-
-			if store.IntermediateCAExists() {
-				ica, err := store.LoadIntermediateCA(ctx)
-				if err != nil {
-					return fmt.Errorf("loading intermediate CA: %w", err)
-				}
-				issuer = ica
-				signerName = "intermediate CA"
-			} else {
-				ca, err := store.LoadCA(ctx)
-				if err != nil {
-					return fmt.Errorf("loading CA: %w", err)
-				}
-				issuer = ca
-				signerName = "root CA"
+			issuer, signerName, err := store.LoadIssuer(ctx)
+			if err != nil {
+				return err
 			}
 
 			// Parse validity using helper
@@ -5077,6 +5059,7 @@ Without arguments, checks all certificates and renews those expiring within --da
 With hostnames, renews certificates for the specified hosts.
 A renewed certificate keeps the lifetime of the old one, unless you set --validity.
 The new certificate cannot end after the CA that signs it.
+If an intermediate CA exists, it signs the new certificate, as with pki issue.
 
 Examples:
   nixfleet pki renew --recipient <public-key> --days 30
