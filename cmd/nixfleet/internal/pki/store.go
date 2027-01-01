@@ -474,6 +474,9 @@ func ParseCertInfo(certPEM []byte) (*CertInfo, error) {
 	if block == nil {
 		return nil, fmt.Errorf("failed to decode PEM")
 	}
+	if block.Type != "CERTIFICATE" {
+		return nil, fmt.Errorf("expected a CERTIFICATE PEM block")
+	}
 
 	cert, err := x509.ParseCertificate(block.Bytes)
 	if err != nil {
