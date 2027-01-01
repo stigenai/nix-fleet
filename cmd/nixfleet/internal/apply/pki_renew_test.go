@@ -38,10 +38,10 @@ func TestAutoRenewCertsWarnsAboutUnreadableCert(t *testing.T) {
 	if err := p.autoRenewCerts(context.Background(), nil); err != nil {
 		t.Fatal(err)
 	}
-	if !strings.Contains(warnings.String(), `"h1": `) {
+	if !strings.Contains(warnings.String(), `Warning: cannot read certificate of "h1": `) {
 		t.Errorf("warnings = %q, want one that names h1", warnings.String())
 	}
-	if !strings.Contains(warnings.String(), `"one \"two\"": `) || strings.Contains(warnings.String(), hostname) {
+	if !strings.Contains(warnings.String(), `Warning: cannot read certificate of "one \"two\"": `) || strings.Contains(warnings.String(), hostname) {
 		t.Errorf("warnings = %q, want only the quoted host name", warnings.String())
 	}
 }
