@@ -605,23 +605,39 @@ func TestPKIDeploySendsChain(t *testing.T) {
 	for _, args := range [][]string{
 		{"init-intermediate", "--recipient", "age1x"},
 		{"issue", "h1", "--config", config},
-		{"deploy", "-i", inventory},
 	} {
 		if out, err := runCLI(t, append(append([]string{"pki"}, args...), "--pki-dir", dir)...); err != nil {
 			t.Fatalf("%v\n%s", err, out)
 		}
 	}
-	want, err := os.ReadFile(filepath.Join(dir, "hosts", "h1", "host.chain.crt"))
+	hostDir := filepath.Join(dir, "hosts", "h1")
+	chainPath := filepath.Join(hostDir, "host.chain.crt")
+	want, err := os.ReadFile(chainPath)
 	if err != nil {
 		t.Fatal(err)
 	}
+	if out, err := runCLI(t, "pki", "deploy", "-i", inventory, "--pki-dir", dir); err != nil {
+		t.Fatalf("%v\n%s", err, out)
+	}
+	key, err := os.ReadFile(filepath.Join(hostDir, "host.key.age"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(chainPath, append(bytes.Clone(want), key...), 0600); err != nil {
+		t.Fatal(err)
+	}
+	if out, err := runCLI(t, "pki", "deploy", "-i", inventory, "--pki-dir", dir); err != nil {
+		t.Fatalf("%v\n%s", err, out)
+	}
 	mu.Lock()
 	defer mu.Unlock()
-	if len(uploads) != 1 {
-		t.Fatalf("got %d host.crt uploads, want one", len(uploads))
+	if len(uploads) != 2 {
+		t.Fatalf("got %d host.crt uploads, want two", len(uploads))
 	}
-	if got := uploads[0]; !bytes.Equal(got, want) {
-		t.Fatalf("host.crt upload has %d bytes, want the %d-byte chain", len(got), len(want))
+	for i, got := range uploads {
+		if !bytes.Equal(got, want) {
+			t.Fatalf("host.crt upload %d has %d bytes, want the %d-byte chain", i+1, len(got), len(want))
+		}
 	}
 }
 

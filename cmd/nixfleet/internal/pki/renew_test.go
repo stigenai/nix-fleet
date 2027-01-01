@@ -38,7 +38,7 @@ func (u certUploads) ExecSudoStdin(_ context.Context, command string, data []byt
 func TestDeploySendsChain(t *testing.T) {
 	d, ca := renewFixture(t)
 	d.config = DefaultDeployConfig()
-	for _, name := range []string{"matching", "missing", "stale"} {
+	for _, name := range []string{"matching", "mixed", "missing", "stale"} {
 		t.Run(name, func(t *testing.T) {
 			cert, err := ca.IssueCert(&CertRequest{Hostname: name})
 			if err != nil {
@@ -46,9 +46,12 @@ func TestDeploySendsChain(t *testing.T) {
 			}
 			want := cert.CertPEM
 			switch name {
-			case "matching":
+			case "matching", "mixed":
 				cert.ChainPEM = append(bytes.Clone(cert.CertPEM), ca.CertPEM...)
 				want = cert.ChainPEM
+				if name == "mixed" {
+					cert.ChainPEM = append(bytes.Clone(want), cert.KeyPEM...)
+				}
 			case "stale":
 				cert.ChainPEM = ca.CertPEM
 			}
