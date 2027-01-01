@@ -50,9 +50,12 @@ func TestDeploySendsChain(t *testing.T) {
 				cert.ChainPEM = append(bytes.Clone(cert.CertPEM), ca.CertPEM...)
 				want = cert.ChainPEM
 				if name == "mixed" {
-					cert.ChainPEM = append(bytes.Clone(want), cert.KeyPEM...)
-					cert.ChainPEM = append(cert.ChainPEM, pem.EncodeToMemory(&pem.Block{Type: "CERTIFICATE", Bytes: []byte("invalid DER")})...)
 					block, _ := pem.Decode(ca.CertPEM)
+					block.Headers = map[string]string{"X-Test": "omit this header"}
+					cert.ChainPEM = append(bytes.Clone(cert.CertPEM), pem.EncodeToMemory(block)...)
+					cert.ChainPEM = append(cert.ChainPEM, cert.KeyPEM...)
+					cert.ChainPEM = append(cert.ChainPEM, pem.EncodeToMemory(&pem.Block{Type: "CERTIFICATE", Bytes: []byte("invalid DER")})...)
+					block.Headers = nil
 					block.Type = "OTHER"
 					cert.ChainPEM = append(cert.ChainPEM, pem.EncodeToMemory(block)...)
 				}
