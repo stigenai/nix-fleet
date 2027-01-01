@@ -74,7 +74,7 @@ let
     ${cfg.package}/bin/dolt --data-dir ${lib.escapeShellArg cfg.dataDir} sql < ${remoteGrants} \
       >/dev/null 2>&1 || echo "dolt: remotesapi grant provisioning failed (non-fatal)" >&2
   '';
-  inherit (import ./systemd-escape.nix { inherit config lib pkgs; })
+  inherit (import ../lib/systemd-escape.nix { inherit config lib pkgs; })
     execArg
     specifiers
     quoted

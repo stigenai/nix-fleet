@@ -20,7 +20,7 @@
 }:
 let
   cfg = config.nixfleet.k0s.worker;
-  inherit (import ./systemd-escape.nix { inherit config lib pkgs; })
+  inherit (import ../lib/systemd-escape.nix { inherit config lib pkgs; })
     execArg
     ;
   kubeletExtraArgs = lib.concatStringsSep " " (

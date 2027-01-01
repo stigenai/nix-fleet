@@ -18,7 +18,7 @@
 
 let
   cfg = config.nixfleet.modules.deepseekV41;
-  inherit (import ./systemd-escape.nix { inherit config lib pkgs; })
+  inherit (import ../lib/systemd-escape.nix { inherit config lib pkgs; })
     execArg
     specifiers
     quoted

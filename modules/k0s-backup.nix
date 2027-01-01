@@ -16,7 +16,7 @@
 }:
 let
   cfg = config.nixfleet.k0sBackup;
-  inherit (import ./systemd-escape.nix { inherit config lib pkgs; }) quoted;
+  inherit (import ../lib/systemd-escape.nix { inherit config lib pkgs; }) quoted;
 in
 {
   options.nixfleet.k0sBackup = {

@@ -25,7 +25,7 @@
 
 let
   cfg = config.nixfleet.modules.juicefs;
-  inherit (import ./systemd-escape.nix { inherit config lib pkgs; })
+  inherit (import ../lib/systemd-escape.nix { inherit config lib pkgs; })
     execArg
     specifiers
     ;

@@ -28,7 +28,7 @@
 
 let
   cfg = config.nixfleet.modules.dsparkGlm53;
-  inherit (import ./systemd-escape.nix { inherit config lib pkgs; })
+  inherit (import ../lib/systemd-escape.nix { inherit config lib pkgs; })
     execArg
     specifiers
     quoted
