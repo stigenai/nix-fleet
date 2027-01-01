@@ -321,12 +321,28 @@ type IssuedCert struct {
 	Thumbprint string
 }
 
-// DeployPEM returns the chain if its first certificate matches the host certificate.
+// DeployPEM returns only valid certificate blocks from the leaf or matching chain.
 func (c *IssuedCert) DeployPEM() []byte {
+	bundle := c.CertPEM
 	if bytes.HasPrefix(c.ChainPEM, c.CertPEM) {
-		return c.ChainPEM
+		bundle = c.ChainPEM
 	}
-	return c.CertPEM
+	var certificates []byte
+	for {
+		block, rest := pem.Decode(bundle)
+		if block == nil {
+			break
+		}
+		bundle = rest
+		if block.Type != "CERTIFICATE" {
+			continue
+		}
+		if _, err := x509.ParseCertificate(block.Bytes); err != nil {
+			continue
+		}
+		certificates = append(certificates, pem.EncodeToMemory(&pem.Block{Type: "CERTIFICATE", Bytes: block.Bytes})...)
+	}
+	return certificates
 }
 
 // CertInstallSpec defines how/where to install a certificate on a host

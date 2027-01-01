@@ -51,6 +51,10 @@ func TestDeploySendsChain(t *testing.T) {
 				want = cert.ChainPEM
 				if name == "mixed" {
 					cert.ChainPEM = append(bytes.Clone(want), cert.KeyPEM...)
+					cert.ChainPEM = append(cert.ChainPEM, pem.EncodeToMemory(&pem.Block{Type: "CERTIFICATE", Bytes: []byte("invalid DER")})...)
+					block, _ := pem.Decode(ca.CertPEM)
+					block.Type = "OTHER"
+					cert.ChainPEM = append(cert.ChainPEM, pem.EncodeToMemory(block)...)
 				}
 			case "stale":
 				cert.ChainPEM = ca.CertPEM
