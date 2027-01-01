@@ -142,6 +142,14 @@ func TestStateFailureIsReported(t *testing.T) {
 		}
 	}
 
+	t.Run("control characters are removed", func(t *testing.T) {
+		buf := captureLog(t)
+		const want = "failed to read state: a[2Jb"
+		if got := logStateError("x", "failed to read state: a\x1b[2J\rb"); got != want || !strings.Contains(buf.String(), "x - "+want+"\n") {
+			t.Errorf("text %q, log %q", got, buf.String())
+		}
+	})
+
 	t.Run("drift job without managed files", func(t *testing.T) {
 		ts := newTestServer(t)
 		stateHost(t, ts, "{}", "")
