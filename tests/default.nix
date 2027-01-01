@@ -271,6 +271,10 @@ let
 
 in
 {
+  kubevirt-llm-unit-fields = import ./kubevirt-llm-unit-fields.nix {
+    inherit lib pkgs mkCheck ubuntuConfig;
+  };
+
   llm-inference-rocm-probe =
     let
       fakeLlama = pkgs.writeShellScript "fake-llama-server" ''

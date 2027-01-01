@@ -25,13 +25,16 @@
 
 let
   cfg = config.nixfleet.modules.kubevirt;
+  # ponytail: Use systemd-escape.nix when the shared helper is available.
+  specifiers = lib.replaceStrings [ "%" ] [ "%%" ];
+  quoted = value: builtins.toJSON (specifiers value);
 in
 {
   options.nixfleet.modules.kubevirt = {
     enable = lib.mkEnableOption "KubeVirt node prerequisites (kubelet root bind-mount)";
 
     kubeletRoot = lib.mkOption {
-      type = lib.types.str;
+      type = lib.types.strMatching "/[^[:cntrl:]]*";
       default = "/var/lib/k0s/kubelet";
       description = ''
         The kubelet's actual --root-dir. Bound onto /var/lib/kubelet, which
@@ -46,7 +49,7 @@ in
         enabled = true;
         text = ''
           [Unit]
-          Description=Bind ${cfg.kubeletRoot}/pods onto /var/lib/kubelet/pods for KubeVirt
+          Description=Bind ${specifiers cfg.kubeletRoot}/pods onto /var/lib/kubelet/pods for KubeVirt
           # MUST run BEFORE k0s. virt-handler mounts the host's
           # /var/lib/kubelet/pods into its own container at pod-create time with
           # propagation None, so it captures whatever that path resolves to right
@@ -65,7 +68,7 @@ in
           # Both dirs are created first: on a node that has never run k0s the
           # kubelet root does not exist yet, and binding must still be in place
           # before the kubelet starts populating it.
-          ExecStart=/bin/sh -c 'mkdir -p ${cfg.kubeletRoot}/pods /var/lib/kubelet/pods; mountpoint -q /var/lib/kubelet/pods && exit 0; mount --rbind ${cfg.kubeletRoot}/pods /var/lib/kubelet/pods && mount --make-rshared /var/lib/kubelet/pods'
+          ExecStart=:/bin/sh -c 'mkdir -p "$1/pods" /var/lib/kubelet/pods; mountpoint -q /var/lib/kubelet/pods && exit 0; mount --rbind "$1/pods" /var/lib/kubelet/pods && mount --make-rshared /var/lib/kubelet/pods' kubelet-bind ${quoted cfg.kubeletRoot}
           # ponytail: unmount on stop is deliberately omitted — tearing the bind
           # down under running virt-launchers is worse than leaving it.
 
