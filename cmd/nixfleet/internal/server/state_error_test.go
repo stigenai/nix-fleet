@@ -79,6 +79,13 @@ func TestStateFailureIsReported(t *testing.T) {
 		}
 	}
 
+	scheduled := func(run func(*Scheduler, *testing.T)) func(*testing.T, *TestServer) map[string]any {
+		return func(t *testing.T, ts *TestServer) map[string]any {
+			run(NewScheduler(ts.Server), t)
+			return nil
+		}
+	}
+
 	for _, path := range []struct {
 		name, log string
 		data      string // a reply key that must stay
@@ -89,6 +96,9 @@ func TestStateFailureIsReported(t *testing.T) {
 		{"apt updates", "API: update check web1", "pending_updates", "state_error", get("GET", "/api/hosts/web1/apt/updates")},
 		{"apt upgrade", "API: apt upgrade web1", "success", "state_error", get("POST", "/api/hosts/web1/apt/upgrade")},
 		{"os info", "API: OS info web1", "kernel", "state_error", get("GET", "/api/hosts/web1/os-info")},
+		{"scheduled drift check", "Scheduler: drift check web1", "", "", scheduled(func(s *Scheduler, t *testing.T) { s.runDriftCheck(t.Context()) })},
+		{"scheduled update check", "Scheduler: update check web1", "", "", scheduled(func(s *Scheduler, t *testing.T) { s.runUpdateCheck(t.Context()) })},
+		{"scheduled health check", "Scheduler: health check web1", "", "", scheduled(func(s *Scheduler, t *testing.T) { s.runHealthCheck(t.Context()) })},
 	} {
 		for _, fail := range []string{"", "save", "read"} {
 			t.Run(path.name+"/"+fail, func(t *testing.T) {
