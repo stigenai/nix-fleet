@@ -271,6 +271,43 @@ func TestRenewCertRefusesBadRoot(t *testing.T) {
 	}
 }
 
+func TestRenewCertUsesSelectedRoot(t *testing.T) {
+	d, ca := renewFixture(t)
+	foreign, err := InitCA(&CAConfig{CommonName: "foreign CA"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	old, err := foreign.IssueCert(&CertRequest{Hostname: "h1", SANs: []string{"foreign.example.com"}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := d.store.SaveHostCert(old); err != nil {
+		t.Fatal(err)
+	}
+	replacement := filepath.Join(t.TempDir(), "root.crt")
+	if err := os.WriteFile(replacement, foreign.CertPEM, 0600); err != nil {
+		t.Fatal(err)
+	}
+	t.Setenv("TEST_ROOT_REPLACEMENT", replacement)
+	t.Setenv("TEST_ROOT_PATH", d.store.GetCACertPath())
+	bin := t.TempDir()
+	script := "#!/bin/sh\nfor last; do :; done\nif [ \"$1\" = --encrypt ]; then cat > \"$last\"; else cp \"$TEST_ROOT_REPLACEMENT\" \"$TEST_ROOT_PATH\" && cat \"$last\"; fi\n"
+	if err := os.WriteFile(filepath.Join(bin, "age"), []byte(script), 0700); err != nil {
+		t.Fatal(err)
+	}
+	t.Setenv("PATH", bin+string(os.PathListSeparator)+os.Getenv("PATH"))
+	if _, err := d.RenewCert(t.Context(), "h1", nil, 0); err == nil || !strings.Contains(err.Error(), "the root CA did not sign it") {
+		t.Fatalf("want old certificate trust error, got %v", err)
+	}
+	got, err := os.ReadFile(d.store.GetHostCertPath("h1"))
+	if err != nil || !bytes.Equal(got, old.CertPEM) {
+		t.Fatalf("old host certificate changed: %v", err)
+	}
+	if ca.Certificate.CheckSignatureFrom(foreign.Certificate) == nil {
+		t.Fatal("fixture roots must differ")
+	}
+}
+
 func TestRenewCertRootOnly(t *testing.T) {
 	d, ca := renewFixture(t)
 	old, err := ca.IssueCert(&CertRequest{Hostname: "h1"})
