@@ -242,22 +242,27 @@ let
     # Ensure nix is in PATH (for manual runs outside systemd)
     export PATH="/nix/var/nix/profiles/default/bin:/nix/var/nix/profiles/nixfleet/system/bin:$PATH"
 
-    REPO_PATH="${pullCfg.repoPath}"
-    HOST_NAME="${cfg.host.name}"
-    BRANCH="${pullCfg.branch}"
+    REPO_PATH=${escapeShellArg pullCfg.repoPath}
+    HOST_NAME=${escapeShellArg cfg.host.name}
+    BRANCH=${escapeShellArg pullCfg.branch}
     LOG_FILE="/var/log/nixfleet/pull.log"
     LOCK_FILE="/var/run/nixfleet-pull.lock"
     SCRIPT_PATH="/usr/local/bin/nixfleet-pull"
-    ${optionalString (pullCfg.webhook.url != null) ''WEBHOOK_URL="${pullCfg.webhook.url}"''}
-    ${optionalString (pullCfg.webhook.secret != null) ''WEBHOOK_SECRET="${pullCfg.webhook.secret}"''}
+    ${optionalString (pullCfg.webhook.url != null) "WEBHOOK_URL=${escapeShellArg pullCfg.webhook.url}"}
+    ${optionalString (
+      pullCfg.webhook.secret != null
+    ) "WEBHOOK_SECRET=${escapeShellArg pullCfg.webhook.secret}"}
+    ${optionalString (pullCfg.webhook.secret != null) (
+      builtins.readFile ../../cmd/nixfleet/internal/pullmode/webhook-sign.sh
+    )}
     ${optionalString pullCfg.homeManager.enable ''
       # Home-manager configuration
       HM_ENABLED=true
-      HM_USER="${pullCfg.homeManager.user}"
-      HM_DOTFILES_PATH="${pullCfg.homeManager.dotfilesPath}"
-      HM_BRANCH="${pullCfg.homeManager.branch}"
-      HM_SSH_KEY="${pullCfg.homeManager.sshKeyPath}"
-      HM_CONFIG_NAME="${pullCfg.homeManager.configName}"
+      HM_USER=${escapeShellArg pullCfg.homeManager.user}
+      HM_DOTFILES_PATH=${escapeShellArg pullCfg.homeManager.dotfilesPath}
+      HM_BRANCH=${escapeShellArg pullCfg.homeManager.branch}
+      HM_SSH_KEY=${escapeShellArg pullCfg.homeManager.sshKeyPath}
+      HM_CONFIG_NAME=${escapeShellArg pullCfg.homeManager.configName}
     ''}
     ${optionalString (!pullCfg.homeManager.enable) ''
       HM_ENABLED=false
@@ -281,16 +286,16 @@ let
                 ''
               else
                 ''
-                  local signature=$(echo -n "$payload" | openssl dgst -sha256 -hmac "$WEBHOOK_SECRET" | awk '{print $2}')
+                  local signature=$(echo -n "$payload" | webhook_signature)
                 ''
             }
-            curl -s -X POST "$WEBHOOK_URL" \
+            curl -s -X POST --url "$WEBHOOK_URL" \
                 -H "Content-Type: application/json" \
                 -H "X-NixFleet-Signature: sha256=$signature" \
                 -d "$payload" || true
           ''}
           ${optionalString (pullCfg.webhook.secret == null && pullCfg.webhook.secretFile == null) ''
-            curl -s -X POST "$WEBHOOK_URL" \
+            curl -s -X POST --url "$WEBHOOK_URL" \
                 -H "Content-Type: application/json" \
                 -d "$payload" || true
           ''}
@@ -314,11 +319,11 @@ let
     DOTFILES_CHANGED=false
 
     # Check NixFleet repo for changes
-    cd "$REPO_PATH"
+    cd -- "$REPO_PATH"
     OLD_COMMIT=$(git rev-parse HEAD)
     log "NixFleet current commit: $OLD_COMMIT"
 
-    git fetch origin "$BRANCH" 2>&1 | tee -a "$LOG_FILE"
+    git fetch -- origin "$BRANCH" 2>&1 | tee -a "$LOG_FILE"
     NEW_COMMIT=$(git rev-parse "origin/$BRANCH")
 
     APPLIED_COMMIT="$OLD_COMMIT"
@@ -334,18 +339,19 @@ let
     # Check dotfiles repo for changes (if home-manager enabled)
     if [ "$HM_ENABLED" = "true" ] && [ -d "$HM_DOTFILES_PATH/.git" ]; then
         log "Checking dotfiles for changes..."
-        OLD_DOTFILES=$(cd "$HM_DOTFILES_PATH" && git rev-parse HEAD)
+        OLD_DOTFILES=$(cd -- "$HM_DOTFILES_PATH" && git rev-parse HEAD)
         log "Dotfiles current commit: $OLD_DOTFILES"
 
         # Fetch as root with deploy key, then compare
         if [ -n "$HM_SSH_KEY" ] && [ -f "$HM_SSH_KEY" ]; then
-            GIT_SSH_COMMAND="ssh -i $HM_SSH_KEY -o IdentitiesOnly=yes -o ControlPath=none -o StrictHostKeyChecking=accept-new" \
-                git -C "$HM_DOTFILES_PATH" fetch origin "$HM_BRANCH" 2>&1 | tee -a "$LOG_FILE"
+            HM_SSH_KEY="$HM_SSH_KEY" \
+                GIT_SSH_COMMAND='ssh -i "$HM_SSH_KEY" -o IdentitiesOnly=yes -o ControlPath=none -o StrictHostKeyChecking=accept-new' \
+                git -C "$HM_DOTFILES_PATH" fetch -- origin "$HM_BRANCH" 2>&1 | tee -a "$LOG_FILE"
         else
-            sudo -u "$HM_USER" git -C "$HM_DOTFILES_PATH" fetch origin "$HM_BRANCH" 2>&1 | tee -a "$LOG_FILE"
+            sudo -u "$HM_USER" git -C "$HM_DOTFILES_PATH" fetch -- origin "$HM_BRANCH" 2>&1 | tee -a "$LOG_FILE"
         fi
 
-        NEW_DOTFILES=$(cd "$HM_DOTFILES_PATH" && git rev-parse "origin/$HM_BRANCH")
+        NEW_DOTFILES=$(cd -- "$HM_DOTFILES_PATH" && git rev-parse "origin/$HM_BRANCH")
 
         if [ "$OLD_DOTFILES" != "$NEW_DOTFILES" ]; then
             log "Dotfiles: new commit available: $NEW_DOTFILES"
@@ -434,16 +440,16 @@ let
         fi
 
         # Fix ownership after root git operations
-        chown -R "$HM_USER:$HM_USER" "$HM_DOTFILES_PATH"
+        chown -R -- "$HM_USER:$HM_USER" "$HM_DOTFILES_PATH"
 
         log "Running home-manager switch for $HM_USER..."
-        if sudo -u "$HM_USER" bash -c "
-            export PATH=/nix/var/nix/profiles/default/bin:\$PATH
-            export HOME=/home/$HM_USER
+        if sudo -u "$HM_USER" bash -c '
+            export PATH=/nix/var/nix/profiles/default/bin:$PATH
+            export HOME="/home/$1"
             export NIX_PATH=nixpkgs=flake:nixpkgs
-            cd '$HM_DOTFILES_PATH'
-            nix run home-manager -- switch --flake '.#$HM_CONFIG_NAME' 2>&1
-        " | tee -a "$LOG_FILE"; then
+            cd -- "$2" || exit 1
+            nix run home-manager -- switch --flake ".#$3" 2>&1
+        ' bash "$HM_USER" "$HM_DOTFILES_PATH" "$HM_CONFIG_NAME" | tee -a "$LOG_FILE"; then
             log "Successfully applied dotfiles for $HM_USER"
         else
             log "WARNING: home-manager switch failed for $HM_USER"
@@ -515,9 +521,11 @@ let
   '';
 
   # Generate status server systemd service
-  homeManagerFlag = lib.optionalString pullCfg.homeManager.enable " --home-manager-path ${pullCfg.homeManager.dotfilesPath}";
   statusExecArg =
     (import "${pkgs.path}/nixos/lib/utils.nix" { inherit lib config pkgs; }).escapeSystemdExecArg;
+  homeManagerFlag = optionalString pullCfg.homeManager.enable (
+    " --home-manager-path ${statusExecArg pullCfg.homeManager.dotfilesPath}"
+  );
   statusSecurityFlags =
     optionalString (
       pullCfg.statusServer.apiTokenFile != null

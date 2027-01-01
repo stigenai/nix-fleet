@@ -7,10 +7,12 @@ import (
 	"crypto/tls"
 	"encoding/json"
 	"fmt"
+	"io"
 	"log"
 	"net"
 	"net/http"
 	"net/url"
+	"slices"
 	"strings"
 	"sync"
 	"time"
@@ -304,7 +306,12 @@ func (s *Server) Close() error {
 func (s *Server) jsonResponse(w http.ResponseWriter, data any, status int) {
 	w.Header().Set("Content-Type", "application/json")
 	w.WriteHeader(status)
-	json.NewEncoder(w).Encode(data)
+	body, err := json.Marshal(data)
+	if err != nil {
+		return
+	}
+	// The replies hold text from the hosts.
+	_, _ = io.WriteString(w, ssh.CleanJSON(string(body))+"\n")
 }
 
 func (s *Server) jsonError(w http.ResponseWriter, message string, status int) {
@@ -680,17 +687,38 @@ func (s *Server) handleDriftFix(w http.ResponseWriter, r *http.Request) {
 	}
 
 	fixed := 0
+	failures := []map[string]string{} // not nil: clients get [], not null
+	var unresolved []string
 	for _, result := range results {
+		if !result.HasDrift() {
+			continue
+		}
 		if result.Status == state.DriftStatusPermissionsChanged {
-			if err := s.stateMgr.FixDrift(ctx, client, result, nil); err == nil {
+			if err := s.stateMgr.FixDrift(ctx, client, result, nil); err != nil {
+				failures = append(failures, map[string]string{"path": result.Path, "error": err.Error()})
+			} else {
 				fixed++
+				continue
 			}
 		}
+		unresolved = append(unresolved, result.Path)
+	}
+	// CheckDrift reads a map, so its order is random.
+	slices.SortFunc(failures, func(a, b map[string]string) int { return strings.Compare(a["path"], b["path"]) })
+	slices.Sort(unresolved)
+
+	// Save the drift that stays, as `nixfleet drift fix` does.
+	hostState.DriftDetected = len(unresolved) > 0
+	hostState.DriftFiles = unresolved
+	hostState.LastDriftCheck = time.Now()
+	if err := s.stateMgr.WriteState(ctx, client, hostState); err != nil {
+		failures = append(failures, map[string]string{"path": state.StatePath, "error": "failed to save state: " + err.Error()})
 	}
 
 	s.jsonResponse(w, map[string]any{
-		"fixed":   fixed,
-		"checked": len(results),
+		"fixed":    fixed,
+		"checked":  len(results),
+		"failures": failures,
 	}, http.StatusOK)
 }
 

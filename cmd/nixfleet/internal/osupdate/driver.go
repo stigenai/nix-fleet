@@ -141,7 +141,7 @@ func (d *NixOSDriver) ScheduleReboot(ctx context.Context, client Execer, delay t
 	if res == nil || res.ExitCode != 0 {
 		msg := ""
 		if res != nil {
-			msg = strings.TrimSpace(res.Stdout + res.Stderr)
+			msg = strings.TrimSpace(ssh.CleanText(res.Stdout + res.Stderr))
 		}
 		return fmt.Errorf("reboot not scheduled: %s", msg)
 	}

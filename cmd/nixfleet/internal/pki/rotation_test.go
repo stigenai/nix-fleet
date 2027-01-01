@@ -46,3 +46,37 @@ func TestSystemdServicePaths(t *testing.T) {
 		}
 	}
 }
+
+func TestSystemdUnitPaths(t *testing.T) {
+	for _, name := range []string{"", ".", "..", "../x", "/x", "a/b", "a/../b", "-x", "--now", ".x", "@x", ":x", "a b", " a", "a\t", "a\n", "a\r", "a\x00", "a\x7f", "a\u0085", "a\\b", "a*", "a?", "[a]", "a%n", "a$b", "é", "a\xff"} {
+		service, timer, err := SystemdUnitPaths(name)
+		if service != "" || timer != "" || err == nil || !strings.Contains(err.Error(), "unsupported --unit-name") {
+			t.Errorf("name %q: want refusal, got %q, %q, %v", name, service, timer, err)
+		}
+	}
+	for _, name := range []string{"nixfleet-pki-renew", "custom-name", "_x", "9", "A.b_c:d@e", "a..b"} {
+		service, timer, err := SystemdUnitPaths(name)
+		if err != nil || service != "/etc/systemd/system/"+name+".service" || timer != "/etc/systemd/system/"+name+".timer" {
+			t.Errorf("name %q: got %q, %q, %v", name, service, timer, err)
+		}
+	}
+}
+
+func TestSystemdTimerSchedule(t *testing.T) {
+	for _, schedule := range []string{" ", " daily", "daily\n", "daily\nUnit=evil.service", "daily\r", "daily\t", "daily\x00", "daily\x1b", "daily\x7f", "daily\u0085", "daily\u2028", "daily\xff", "daily\\", "%n", "#x", ";x", "daily;"} {
+		got, err := SystemdTimer(schedule)
+		if got != "" || err == nil || !strings.Contains(err.Error(), "unsupported --schedule") {
+			t.Errorf("schedule %q: want refusal, got %q, %v", schedule, got, err)
+		}
+	}
+	for _, schedule := range []string{"", "daily", "weekly", "*-*-* 03:00:00", "Mon *-*-* 02:00:00", "Mon..Fri,Sun *-*~01/2 00:00:00.5 America/New_York", "02:00 Etc/GMT+5", "@1395716396"} {
+		want := schedule
+		if want == "" {
+			want = "daily"
+		}
+		got, err := SystemdTimer(schedule)
+		if err != nil || strings.Count(got, "OnCalendar=") != 1 || !strings.Contains(got, "\nOnCalendar="+want+"\n") {
+			t.Errorf("schedule %q: got %q, %v", schedule, got, err)
+		}
+	}
+}

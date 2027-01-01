@@ -5,7 +5,12 @@ import (
 	"regexp"
 )
 
-var systemdServicePath = regexp.MustCompile(`^/[A-Za-z0-9/._+@=:-]*$`)
+var (
+	systemdServicePath = regexp.MustCompile(`^/[A-Za-z0-9/._+@=:-]*$`)
+	systemdUnitName    = regexp.MustCompile(`^[A-Za-z0-9_][A-Za-z0-9_.:@-]*$`)
+	// No backslash: at the end of a line, systemd joins the next line to it.
+	systemdSchedule = regexp.MustCompile(`^[A-Za-z0-9*@][A-Za-z0-9 *:,./~@+_-]*$`)
+)
 
 // SystemdService returns the service unit if all paths contain only supported characters.
 func SystemdService(nixfleetPath, pkiDir string, identities, recipients []string) (string, error) {
@@ -50,9 +55,12 @@ WantedBy=multi-user.target
 }
 
 // SystemdTimer returns the systemd timer unit content
-func SystemdTimer(onCalendar string) string {
+func SystemdTimer(onCalendar string) (string, error) {
 	if onCalendar == "" {
 		onCalendar = "daily" // Default: run once per day
+	}
+	if !systemdSchedule.MatchString(onCalendar) {
+		return "", fmt.Errorf("unsupported --schedule %q", onCalendar)
 	}
 
 	return fmt.Sprintf(`[Unit]
@@ -66,12 +74,15 @@ Persistent=true
 
 [Install]
 WantedBy=timers.target
-`, onCalendar)
+`, onCalendar), nil
 }
 
 // SystemdUnitPaths returns the paths for the systemd units
-func SystemdUnitPaths(unitName string) (servicePath, timerPath string) {
+func SystemdUnitPaths(unitName string) (servicePath, timerPath string, err error) {
+	if !systemdUnitName.MatchString(unitName) {
+		return "", "", fmt.Errorf("unsupported --unit-name %q", unitName)
+	}
 	servicePath = fmt.Sprintf("/etc/systemd/system/%s.service", unitName)
 	timerPath = fmt.Sprintf("/etc/systemd/system/%s.timer", unitName)
-	return
+	return servicePath, timerPath, nil
 }

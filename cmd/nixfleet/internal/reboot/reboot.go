@@ -408,7 +408,7 @@ func (o *Orchestrator) ExecuteReboot(ctx context.Context, client *ssh.Client, po
 		return fmt.Errorf("failed to schedule reboot: %w", err)
 	}
 	if result.ExitCode != 0 {
-		return fmt.Errorf("reboot not scheduled: %s", strings.TrimSpace(result.Stdout+result.Stderr))
+		return fmt.Errorf("reboot not scheduled: %s", strings.TrimSpace(ssh.CleanText(result.Stdout+result.Stderr)))
 	}
 
 	// Close current connection before reboot

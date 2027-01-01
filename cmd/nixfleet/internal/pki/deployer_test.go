@@ -199,7 +199,7 @@ func (e *directorySetupExecutor) ExecSudoStdin(ctx context.Context, command stri
 }
 
 func TestDeployDirectorySetup(t *testing.T) {
-	const setup = "sudo mkdir -p /etc/nixfleet/pki && sudo chmod 755 /etc/nixfleet/pki"
+	const setup = "sudo mkdir -p -- '/etc/nixfleet/pki' && sudo chmod -- 755 '/etc/nixfleet/pki'"
 	const certificate = "synthetic CA certificate"
 	config := DefaultDeployConfig()
 	config.PKIDir = t.TempDir()
@@ -243,6 +243,25 @@ func TestDeployDirectorySetup(t *testing.T) {
 				t.Errorf("SSH calls = %q, want %q", client.commands, wantCommands)
 			}
 		})
+	}
+}
+
+func TestDeployQuotesDestDir(t *testing.T) {
+	config := DefaultDeployConfig()
+	config.PKIDir = t.TempDir()
+	config.DestDir = "/a b'c$(touch quote-marker)"
+	if err := os.Mkdir(filepath.Join(config.PKIDir, "ca"), 0700); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(config.PKIDir, "ca", "root.crt"), []byte("synthetic"), 0600); err != nil {
+		t.Fatal(err)
+	}
+	client := &directorySetupExecutor{setupResult: &ssh.ExecResult{ExitCode: 1}}
+	NewDeployer(config).Deploy(context.Background(), client, &inventory.Host{Name: "h1", Base: "ubuntu"})
+	q := ssh.ShellQuote(config.DestDir)
+	want := []string{"sudo mkdir -p -- " + q + " && sudo chmod -- 755 " + q}
+	if !slices.Equal(client.commands, want) {
+		t.Errorf("SSH calls = %q, want %q", client.commands, want)
 	}
 }
 
@@ -305,6 +324,40 @@ func TestDeployFileContentPrivateStdin(t *testing.T) {
 	}
 }
 
+// A destination that starts with "-" must stay an operand of each command.
+func TestDeployFileContentDashDestination(t *testing.T) {
+	client := &fileExecutor{}
+	if err := DeployFileContent(context.Background(), client, []byte("synthetic"), "-host.crt", "0644"); err != nil {
+		t.Fatal(err)
+	}
+	cmd := exec.Command("sh", "-c", client.command)
+	cmd.Dir = t.TempDir()
+	cmd.Stdin = strings.NewReader(string(client.input))
+	if out, err := cmd.CombinedOutput(); err != nil {
+		t.Fatalf("write failed: %v: %s", err, out)
+	}
+	got, err := os.ReadFile(filepath.Join(cmd.Dir, "-host.crt"))
+	if err != nil || string(got) != "synthetic" {
+		t.Fatalf("content = %q, %v", got, err)
+	}
+}
+
+func TestDeployFileContentDashDestinationCleanup(t *testing.T) {
+	client := &fileExecutor{}
+	if err := DeployFileContent(context.Background(), client, []byte("synthetic"), "-host.crt", "invalid-mode"); err != nil {
+		t.Fatal(err)
+	}
+	cmd := exec.Command("sh", "-c", client.command)
+	cmd.Dir = t.TempDir()
+	cmd.Stdin = strings.NewReader(string(client.input))
+	if err := cmd.Run(); err == nil {
+		t.Fatal("an invalid mode did not fail")
+	}
+	if entries, _ := os.ReadDir(cmd.Dir); len(entries) != 0 {
+		t.Fatalf("temporary file leaked: %v", entries)
+	}
+}
+
 func TestDeployFileContentErrors(t *testing.T) {
 	for _, tc := range []struct {
 		name   string
@@ -348,7 +401,7 @@ func TestDeployFileContentCertificateAndFailedWrite(t *testing.T) {
 func TestUpdateSystemTrust(t *testing.T) {
 	d := NewDeployer(DefaultDeployConfig())
 	caPath := "/etc/nixfleet/pki/ca 'test'.crt"
-	wantCmd := "sudo cp " + ssh.ShellQuote(caPath) + " /usr/local/share/ca-certificates/nixfleet-ca.crt && sudo update-ca-certificates"
+	wantCmd := "sudo cp -- " + ssh.ShellQuote(caPath) + " /usr/local/share/ca-certificates/nixfleet-ca.crt && sudo update-ca-certificates"
 
 	t.Run("supported bases", func(t *testing.T) {
 		for _, tc := range []struct {

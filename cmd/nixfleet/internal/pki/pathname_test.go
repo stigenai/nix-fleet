@@ -11,7 +11,16 @@ import (
 	"time"
 )
 
-var badPathNames = []string{"", ".", "..", "../x", "/x", "a/b", `a\b`, "x/", "a/../b", "a\x00b"}
+var badPathNames = []string{"", ".", "..", "../x", "/x", "a/b", `a\b`, "x/", "a/../b", "a\x00b",
+	"a\nb", "a\rb", "a\tb", "a\x1b(2Kb", "a\x7fb", "a\u0085b", "a\u00a0b", "a\u200bb", "a\u2028b", "a\u202eb", "a\x9bb"}
+
+func TestCheckPathNameAllowsPrintable(t *testing.T) {
+	for _, name := range []string{"h1", "h-1.example", "api_v2", "a..b", "*.example", "h 1", "h\"1", "hôte", "a\ufffdb"} {
+		if err := CheckPathName("host name", name); err != nil {
+			t.Errorf("%q: %v", name, err)
+		}
+	}
+}
 
 // pathStore makes a store three levels below a temporary root, so that a path
 // escape stays in the root. A fake age copies the data and records each call.

@@ -3,14 +3,17 @@ package ssh
 import (
 	"bytes"
 	"context"
+	"encoding/json"
 	"fmt"
 	"io"
 	"net"
 	"os"
 	"path/filepath"
+	"regexp"
 	"strings"
 	"sync"
 	"time"
+	"unicode"
 
 	"golang.org/x/crypto/ssh"
 	"golang.org/x/crypto/ssh/agent"
@@ -268,10 +271,37 @@ func (c *Client) IsConnected() bool {
 	return c.conn != nil
 }
 
+// CleanText removes the control characters from remote text, so that a host
+// cannot send terminal sequences to the operator. Tab and newline stay. A byte
+// that is not valid UTF-8 becomes U+FFFD.
+func CleanText(s string) string {
+	return strings.Map(func(r rune) rune {
+		if unicode.IsControl(r) && r != '\t' && r != '\n' {
+			return -1
+		}
+		return r
+	}, s)
+}
+
+var jsonEscape = regexp.MustCompile(`\\(u[0-9a-fA-F]{4}|.)`)
+
+// CleanJSON applies the CleanText rule to the strings in JSON text. It also
+// removes each escape that decodes to a removed character.
+func CleanJSON(s string) string {
+	// CleanText comes first: a removed byte can join the parts of a new escape.
+	return jsonEscape.ReplaceAllStringFunc(CleanText(s), func(escape string) string {
+		var r string
+		if json.Unmarshal([]byte(`"`+escape+`"`), &r) == nil && CleanText(r) == "" {
+			return ""
+		}
+		return escape
+	})
+}
+
 // ExecResult holds the result of a command execution
 type ExecResult struct {
 	Stdout   string
-	Stderr   string
+	Stderr   string // cleaned with CleanText
 	ExitCode int
 }
 
@@ -375,7 +405,7 @@ func (c *Client) exec(ctx context.Context, cmd string, stdin []byte) (result *Ex
 
 	return &ExecResult{
 		Stdout:   string(out.stdout),
-		Stderr:   string(out.stderr),
+		Stderr:   CleanText(string(out.stderr)),
 		ExitCode: exitCode,
 	}, nil
 }
