@@ -14,6 +14,7 @@ import (
 	"reflect"
 	"slices"
 	"strings"
+	"sync"
 	"testing"
 	"time"
 
@@ -446,6 +447,43 @@ func TestPKIIssueRefusesUnsignedIntermediate(t *testing.T) {
 
 func TestPKIRenewOldChain(t *testing.T) {
 	testPKIRenewChain(t, false)
+}
+
+func TestPKIDeploySendsChain(t *testing.T) {
+	var mu sync.Mutex
+	var uploads [][]byte
+	path := os.Getenv("PATH")
+	inventory, _ := fakeHostWithInput(t, func(command string, data []byte) {
+		if strings.Contains(command, "/etc/nixfleet/pki/host.crt") {
+			mu.Lock()
+			uploads = append(uploads, data)
+			mu.Unlock()
+		}
+	})
+	t.Setenv("PATH", path)
+	dir := pkiDir(t)
+	config := pkiConfig(t, "")
+	for _, args := range [][]string{
+		{"init-intermediate", "--recipient", "age1x"},
+		{"issue", "h1", "--config", config},
+		{"deploy", "-i", inventory},
+	} {
+		if out, err := runCLI(t, append(append([]string{"pki"}, args...), "--pki-dir", dir)...); err != nil {
+			t.Fatalf("%v\n%s", err, out)
+		}
+	}
+	want, err := os.ReadFile(filepath.Join(dir, "hosts", "h1", "host.chain.crt"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	mu.Lock()
+	defer mu.Unlock()
+	if len(uploads) != 1 {
+		t.Fatalf("got %d host.crt uploads, want one", len(uploads))
+	}
+	if got := uploads[0]; !bytes.Equal(got, want) {
+		t.Fatalf("host.crt upload has %d bytes, want the %d-byte chain", len(got), len(want))
+	}
 }
 
 func TestPKIRenewOfflineRoot(t *testing.T) {
