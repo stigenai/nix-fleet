@@ -182,6 +182,62 @@ func TestRenewCertRefusesBadIntermediate(t *testing.T) {
 	}
 }
 
+func TestRenewCertRefusesBadRoot(t *testing.T) {
+	for _, tc := range []struct {
+		name                             string
+		intermediate, oldCert, malformed bool
+		want                             string
+	}{
+		{"root-issuer", false, false, false, "loading CA: reading CA certificate"},
+		{"intermediate-issuer", true, false, true, "loading intermediate CA:"},
+		{"old-cert-missing-root", false, true, false, "reading root CA certificate:"},
+		{"old-cert-invalid-root", false, true, true, "root CA certificate:"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			d, ca := renewFixture(t)
+			if tc.intermediate {
+				ica, err := ca.InitIntermediateCA(DefaultIntermediateCAConfig())
+				if err != nil {
+					t.Fatal(err)
+				}
+				if err := d.store.SaveIntermediateCA(ica); err != nil {
+					t.Fatal(err)
+				}
+			}
+			if tc.oldCert {
+				old, err := ca.IssueCert(&CertRequest{Hostname: "h1"})
+				if err != nil {
+					t.Fatal(err)
+				}
+				if err := d.store.SaveHostCert(old); err != nil {
+					t.Fatal(err)
+				}
+			}
+			path := d.store.GetCACertPath()
+			if tc.malformed {
+				if err := os.WriteFile(path, []byte("invalid"), 0600); err != nil {
+					t.Fatal(err)
+				}
+			} else if err := os.Remove(path); err != nil {
+				t.Fatal(err)
+			}
+			before := tree(t, d.store.baseDir)
+			var err error
+			if tc.oldCert {
+				_, err = d.trustedCertInfo("h1")
+			} else {
+				_, err = d.RenewCert(t.Context(), "h1", nil, 0)
+			}
+			if err == nil || !strings.Contains(err.Error(), tc.want) {
+				t.Fatalf("want %q, got %v", tc.want, err)
+			}
+			if !reflect.DeepEqual(before, tree(t, d.store.baseDir)) {
+				t.Fatal("PKI files changed")
+			}
+		})
+	}
+}
+
 func TestRenewCertRootOnly(t *testing.T) {
 	for _, name := range []string{"none", "cert-only"} {
 		t.Run(name, func(t *testing.T) {
