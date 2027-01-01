@@ -134,7 +134,7 @@ one item is refused, it writes nothing.`,
 }
 
 // printableError makes the text of an error safe for a terminal. An error can
-// hold switch names and HTTP bodies.
+// hold device names and HTTP bodies.
 func printableError(err error) error {
 	if err == nil {
 		return nil

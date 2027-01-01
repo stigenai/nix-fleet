@@ -15,18 +15,30 @@
 #       reasoning = { format = "deepseek"; budget = 2048; };
 #     };
 #   };
-{ config, lib, ... }:
+{
+  config,
+  lib,
+  pkgs,
+  ...
+}:
 
 with lib;
 
 let
   cfg = config.nixfleet.modules.llmInference;
+  # ponytail: Use systemd-escape.nix when the shared helper is available.
+  specifiers = replaceStrings [ "%" ] [ "%%" ];
+  quoted = value: builtins.toJSON (specifiers value);
+  execArg =
+    (import "${pkgs.path}/nixos/lib/utils.nix" { inherit lib config pkgs; }).escapeSystemdExecArg;
+  unitValue = types.strMatching "[^[:cntrl:]]*";
+  unitLine = types.strMatching "([^[:cntrl:]]*[^[:cntrl:]\\\\])?";
 
   # Draft model options
   draftType = types.submodule {
     options = {
       model = mkOption {
-        type = types.str;
+        type = unitValue;
         description = "Path to draft model GGUF";
       };
       max = mkOption {
@@ -75,11 +87,11 @@ let
           default = true;
         };
         description = mkOption {
-          type = types.str;
+          type = unitLine;
           default = "llama.cpp ROCm (${name})";
         };
         model = mkOption {
-          type = types.str;
+          type = unitValue;
           description = "Path to model GGUF";
         };
         port = mkOption {
@@ -87,11 +99,11 @@ let
           description = "Listen port";
         };
         binary = mkOption {
-          type = types.str;
+          type = types.strMatching "/[^[:cntrl:]\"'\\\\]*[^[:cntrl:]\"'\\\\/]";
           default = "${cfg.rocmLibPath}/llama-server";
         };
         ldLibraryPath = mkOption {
-          type = types.str;
+          type = unitValue;
           default = concatStringsSep ":" (
             [ cfg.rocmLibPath ]
             ++ map (d: "${cfg.rocmRuntimePath}/${d}") [
@@ -117,11 +129,11 @@ let
           default = 2048;
         };
         cacheTypeK = mkOption {
-          type = types.str;
+          type = unitValue;
           default = "q4_0";
         };
         cacheTypeV = mkOption {
-          type = types.str;
+          type = unitValue;
           default = "q4_0";
         };
         ctxCheckpoints = mkOption {
@@ -227,13 +239,15 @@ let
 
         # Extra flags
         extraFlags = mkOption {
-          type = types.listOf types.str;
+          type = types.listOf unitLine;
           default = [ ];
         };
 
         # ROCm env
         rocmEnv = mkOption {
-          type = types.attrsOf types.str;
+          type = types.addCheck (types.attrsOf unitValue) (
+            env: all (name: builtins.match "[A-Za-z_][A-Za-z0-9_]*" name != null) (attrNames env)
+          );
           default = {
             GGML_CUDA_FORCE_MMQ = "1";
             HIP_FORCE_DEV_KERNARG = "1";
@@ -250,13 +264,13 @@ let
     name: svc:
     let
       flags = [
-        "--model ${svc.model}"
+        "--model ${execArg svc.model}"
         "--host 0.0.0.0 --port ${toString svc.port}"
         "--ctx-size ${toString svc.ctxSize}"
         "--batch-size ${toString svc.batchSize}"
         "--ubatch-size ${toString svc.ubatchSize}"
-        "--cache-type-k ${svc.cacheTypeK}"
-        "--cache-type-v ${svc.cacheTypeV}"
+        "--cache-type-k ${execArg svc.cacheTypeK}"
+        "--cache-type-v ${execArg svc.cacheTypeV}"
         "--threads ${toString svc.threads}"
         "--threads-batch ${toString svc.threadsBatch}"
         "-ngl ${toString svc.gpuLayers}"
@@ -283,7 +297,7 @@ let
       # --spec-draft-n-max/-n-min; --draft-p-min is unchanged.
       ++ optionals (svc.mtp == null && svc.draft != null) (
         [
-          "--model-draft ${svc.draft.model}"
+          "--model-draft ${execArg svc.draft.model}"
           "--gpu-layers-draft 99"
         ]
         ++ (
@@ -309,7 +323,7 @@ let
       ]
       ++ svc.extraFlags;
     in
-    "${svc.binary} \\\n  ${concatStringsSep " \\\n  " flags}";
+    "${quoted svc.binary} \\\n  ${concatStringsSep " \\\n  " flags}";
 
   # Generate systemd unit text.
   #
@@ -326,7 +340,7 @@ let
     in
     ''
       [Unit]
-      Description=${svc.description}
+      Description=${specifiers svc.description}
       After=network.target
       # After=dev-kfd.device can stall startup even when /dev/kfd exists.
       # ExecStartPre checks for a ROCm device before the server starts.
@@ -335,11 +349,11 @@ let
       Type=simple
       User=deploy
       SupplementaryGroups=render video
-      Environment=LD_LIBRARY_PATH=${svc.ldLibraryPath}
-      ${concatStringsSep "\n" (mapAttrsToList (k: v: "Environment=${k}=${v}") svc.rocmEnv)}
+      Environment=${quoted "LD_LIBRARY_PATH=${svc.ldLibraryPath}"}
+      ${concatStringsSep "\n" (mapAttrsToList (k: v: "Environment=${quoted "${k}=${v}"}") svc.rocmEnv)}
       ${optionalString (staggerSec > 0) "ExecStartPre=/bin/sleep ${toString staggerSec}"}
       ${optionalString (svc.gpuLayers > 0) ''
-        ExecStartPre=:/bin/bash -o pipefail -c 'for _ in {1..30}; do "$1" --list-devices | grep -E "^  ROCm[0-9]+:" >/dev/null && exit 0; sleep 1; done; echo "No ROCm device found" >&2; exit 1' rocm-probe "${svc.binary}"
+        ExecStartPre=:/bin/bash -o pipefail -c 'for _ in {1..30}; do "$1" --list-devices | grep -E "^  ROCm[0-9]+:" >/dev/null && exit 0; sleep 1; done; echo "No ROCm device found" >&2; exit 1' rocm-probe ${quoted svc.binary}
       ''}
       ExecStart=${mkExecStart name svc}
       Restart=on-failure

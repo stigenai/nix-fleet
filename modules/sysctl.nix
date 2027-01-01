@@ -46,7 +46,7 @@ in
     };
 
     dropInName = lib.mkOption {
-      type = lib.types.str;
+      type = lib.types.strMatching "[A-Za-z0-9_][A-Za-z0-9._-]*[.]conf";
       default = "99-nixfleet.conf";
       description = ''
         Filename under /etc/sysctl.d/. The 99- prefix makes it override

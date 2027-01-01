@@ -37,6 +37,7 @@ type UpdateStatus struct {
 	SecurityUpdates int       `json:"security_updates"`
 	Packages        []Package `json:"packages,omitempty"`
 	RebootRequired  bool      `json:"reboot_required"`
+	StateError      string    `json:"state_error,omitempty"`
 }
 
 // CheckUpdates checks for available updates on the host
@@ -187,6 +188,7 @@ type UpgradeResult struct {
 	Error            string    `json:"error,omitempty"`
 	Output           string    `json:"output,omitempty"`
 	UpgradedPackages []string  `json:"upgraded_packages,omitempty"`
+	StateError       string    `json:"state_error,omitempty"`
 }
 
 // parseUpgradedPackages extracts package names from upgrade output

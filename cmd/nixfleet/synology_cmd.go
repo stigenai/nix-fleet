@@ -10,7 +10,9 @@ import (
 	"slices"
 	"strings"
 
+	"github.com/nixfleet/nixfleet/internal/network"
 	"github.com/nixfleet/nixfleet/internal/nix"
+	"github.com/nixfleet/nixfleet/internal/ssh"
 	"github.com/nixfleet/nixfleet/internal/synology"
 	"github.com/spf13/cobra"
 )
@@ -106,14 +108,14 @@ Examples:
 			defer cl.Logout(ctx)
 			raw, err := cl.Call(ctx, api, method, version, pm)
 			if err != nil {
-				return err
+				return printableError(err)
 			}
 			var pretty any
 			if json.Unmarshal(raw, &pretty) == nil {
 				b, _ := json.MarshalIndent(pretty, "", "  ")
-				fmt.Println(string(b))
+				fmt.Println(ssh.CleanText(string(b)))
 			} else {
-				fmt.Println(string(raw))
+				fmt.Println(ssh.CleanText(string(raw)))
 			}
 			return nil
 		},
@@ -202,7 +204,7 @@ func synologyConnect(ctx context.Context, cmd *cobra.Command, host string) (*syn
 		return nil, nil, err
 	}
 	if err := cl.Login(ctx); err != nil {
-		return nil, nil, err
+		return nil, nil, printableError(err)
 	}
 	return cl, cfg, nil
 }
@@ -228,16 +230,16 @@ func synologyStatusCmd() *cobra.Command {
 
 			luns, err := cl.ListLUNs(ctx)
 			if err != nil {
-				return err
+				return printableError(err)
 			}
 			fmt.Printf("iSCSI LUNs (%d):\n", len(luns))
 			for _, l := range luns {
-				fmt.Printf("  %-28s %-8s %-9s %s\n", l.Name, l.Type, synology.HumanBytes(l.Size), l.Location)
+				fmt.Printf("  %-28s %-8s %-9s %s\n", network.Printable(l.Name), network.Printable(l.Type), synology.HumanBytes(l.Size), network.Printable(l.Location))
 			}
 
 			shares, err := cl.ListShares(ctx)
 			if err != nil {
-				return err
+				return printableError(err)
 			}
 			fmt.Printf("\nShares (%d):\n", len(shares))
 			for _, s := range shares {
@@ -249,7 +251,7 @@ func synologyStatusCmd() *cobra.Command {
 					}
 					nfs = "NFS: " + strings.Join(clients, ", ")
 				}
-				fmt.Printf("  %-22s %-10s %s\n", s.Name, s.VolPath, nfs)
+				fmt.Printf("  %-22s %-10s %s\n", network.Printable(s.Name), network.Printable(s.VolPath), network.Printable(nfs))
 			}
 			return nil
 		},
@@ -276,7 +278,7 @@ func synologyReconcileCmd() *cobra.Command {
 
 			plan, err := synology.ComputePlan(ctx, cl, cfg)
 			if err != nil {
-				return err
+				return printableError(err)
 			}
 			fmt.Printf("Reconcile plan for %q:\n%s", host, plan.Render())
 
@@ -302,10 +304,10 @@ func synologyReconcileCmd() *cobra.Command {
 				fmt.Printf("  set NFS rules on %s\n", n)
 			}
 			for _, n := range res.Deleted {
-				fmt.Printf("  deleted LUN %s\n", n)
+				fmt.Printf("  deleted LUN %s\n", network.Printable(n))
 			}
 			for _, e := range res.Errors {
-				fmt.Fprintf(os.Stderr, "  ERROR: %s\n", e)
+				fmt.Fprintf(os.Stderr, "  ERROR: %s\n", network.Printable(e))
 			}
 			if len(res.Errors) > 0 {
 				return fmt.Errorf("%d error(s) during reconcile", len(res.Errors))

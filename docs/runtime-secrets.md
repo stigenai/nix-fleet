@@ -2,9 +2,8 @@
 
 These options are opt-in. No host settings, listener defaults, existing Dolt
 accounts, passwords, or grants are changed by this migration automatically.
-Legacy inline passwords and webhook secrets remain
-supported and remain readable in Nix store/public script artifacts until the
-owner migrates. Restrictive destination modes do not protect the store copy.
+Legacy inline passwords and webhook secrets are still supported.
+Local users can read inline secrets in Nix store artifacts.
 
 Provision runtime files through the existing encrypted-secret mechanism or
 another trusted process. Use string paths (e.g. `"/run/private/key"`), never Nix
@@ -71,14 +70,20 @@ not read or transfer its contents. Use a persistent file or arrange boot-time
 provisioning before the pull timer runs.
 
 The signer reads the key at notification time and accepts payload bytes on
-stdin. Only the path and HMAC signature appear in arguments. Missing/empty keys
-or a missing signer fail the notification without sending an unsigned fallback.
+stdin. Only the path and HMAC signature appear in arguments. If the signer
+fails, the script logs `WARNING: webhook signer failed, notification not sent`.
+The script skips that webhook and continues the pull.
 Key bytes are used verbatim: do not add a trailing newline unless it is part of
 the receiver's key.
 
 In legacy inline mode, the pull script keeps the key out of process arguments on
-the host. The key stays readable in the pull script and in the Nix store.
+the host. `nixfleet pull-mode install` installs the script with mode 0700.
+The Nix-generated script includes `webhook.secret` in the Nix store.
+Use `webhook.secretFile` to keep the key out of that script.
 
-Prior public artifacts are not removed by switching options. Owners must
-separately assess any previously exposed credentials and coordinate cleanup or
-rotation. This work performs no host apply, version bump, decryption, or rotation.
+If the inline signer fails, the script does not send the notification. It logs
+`WARNING: webhook signer failed, notification not sent` and the pull continues.
+
+Run `nixfleet pull-mode install` again with the updated binary on hosts with an older CLI-installed script.
+Review who could read the old script or Nix store artifacts.
+Rotate exposed keys and coordinate cleanup of old artifacts.

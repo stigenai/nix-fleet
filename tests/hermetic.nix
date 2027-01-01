@@ -121,6 +121,7 @@ let
     pullmode = goTest "pullmode" "internal/pullmode" [
       "internal/hostlock"
       "internal/inventory"
+      "internal/pki"
       "internal/ssh"
     ] [ ] [ pkgs.gitMinimal pkgs.openssl ] 900;
 

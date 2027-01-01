@@ -21,6 +21,7 @@ type DeployConfig struct {
 	PKIDir      string   // Directory containing PKI files (default: secrets/pki)
 	DestDir     string   // Destination directory on hosts (default: /etc/nixfleet/pki)
 	Identities  []string // Age identity files for decryption
+	Recipients  []string // Age public recipients for encryption
 	TrustSystem bool     // Add CA to system trust store
 	CAOnly      bool     // Only deploy CA certificate
 }
@@ -43,7 +44,7 @@ type Deployer struct {
 
 // NewDeployer creates a new PKI deployer
 func NewDeployer(config *DeployConfig) *Deployer {
-	store := NewStore(config.PKIDir, nil, config.Identities)
+	store := NewStore(config.PKIDir, config.Recipients, config.Identities)
 	return &Deployer{
 		store:  store,
 		config: config,
@@ -170,21 +171,35 @@ func (d *Deployer) Deploy(ctx context.Context, client deployExecer, host *invent
 	return result
 }
 
-// CheckRenewalNeeded checks if any host certificates need renewal
-func (d *Deployer) CheckRenewalNeeded(ctx context.Context, daysThreshold int) ([]*RenewalInfo, error) {
+// CheckRenewalNeeded returns the host certificates that need renewal. It also
+// returns one error for each host whose host.crt it cannot read. A host with
+// neither a host.crt entry nor a host.key.age entry has no default certificate.
+// The scan skips such directories after pki revoke or pki issue --name. It also
+// logs a warning and skips a directory that CheckPathName refuses.
+func (d *Deployer) CheckRenewalNeeded(ctx context.Context, daysThreshold int) (needsRenewal []*RenewalInfo, unreadable []error, err error) {
 	hosts, err := d.store.ListHostCerts()
 	if err != nil {
-		return nil, err
+		return nil, nil, err
 	}
 
-	var needsRenewal []*RenewalInfo
 	for _, hostname := range hosts {
 		if err := CheckPathName("host name", hostname); err != nil {
 			log.Printf("Warning: skip PKI renewal: %v", err)
 			continue
 		}
 		info, err := d.store.GetCertInfo(hostname)
+		if errors.Is(err, fs.ErrNotExist) {
+			_, certErr := os.Lstat(d.store.GetHostCertPath(hostname))
+			_, keyErr := os.Lstat(d.store.GetHostKeyPath(hostname))
+			if errors.Is(certErr, fs.ErrNotExist) && errors.Is(keyErr, fs.ErrNotExist) {
+				continue
+			}
+		}
 		if err != nil {
+			if pathErr, ok := errors.AsType[*fs.PathError](err); ok {
+				err = pathErr.Err
+			}
+			unreadable = append(unreadable, fmt.Errorf("%q: %w", hostname, err))
 			continue
 		}
 
@@ -197,7 +212,7 @@ func (d *Deployer) CheckRenewalNeeded(ctx context.Context, daysThreshold int) ([
 		}
 	}
 
-	return needsRenewal, nil
+	return needsRenewal, unreadable, nil
 }
 
 // RenewCert renews a host certificate. Empty sans or a zero validity keep the
