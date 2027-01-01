@@ -105,7 +105,11 @@ func (s *Scheduler) runDriftCheck(ctx context.Context) {
 		}
 
 		hostState, err := s.server.stateMgr.ReadState(ctx, client)
-		if err != nil || len(hostState.ManagedFiles) == 0 {
+		if err != nil {
+			logStateError("Scheduler: drift check "+host.Name, "failed to read state: "+err.Error())
+			continue
+		}
+		if len(hostState.ManagedFiles) == 0 {
 			continue
 		}
 
@@ -128,7 +132,7 @@ func (s *Scheduler) runDriftCheck(ctx context.Context) {
 		hostState.DriftDetected = driftCount > 0
 		hostState.DriftFiles = driftFiles
 		hostState.LastDriftCheck = time.Now()
-		s.server.stateMgr.WriteState(ctx, client, hostState)
+		s.server.saveState(ctx, client, "Scheduler: drift check "+host.Name, hostState)
 
 		if driftCount > 0 {
 			log.Printf("Scheduler: drift check %s - %d file(s) drifted", host.Name, driftCount)
@@ -209,8 +213,7 @@ func (s *Scheduler) checkHostUpdates(ctx context.Context, host *inventory.Host, 
 	pending = res.TotalCount
 	security = len(res.SecurityUpdates)
 
-	hostState, _ := s.server.stateMgr.ReadState(ctx, client)
-	if hostState != nil {
+	s.server.updateState(ctx, client, "Scheduler: update check "+host.Name, func(hostState *state.HostState) {
 		hostState.PendingUpdates = pending
 		hostState.SecurityUpdates = security
 		hostState.LastUpdateCheck = time.Now()
@@ -242,8 +245,7 @@ func (s *Scheduler) checkHostUpdates(ctx context.Context, host *inventory.Host, 
 				}
 			}
 		}
-		_ = s.server.stateMgr.WriteState(ctx, client, hostState)
-	}
+	})
 
 	return pending, security, nil
 }
@@ -281,11 +283,9 @@ func (s *Scheduler) runHealthCheck(ctx context.Context) {
 		// Check reboot required
 		reboot, _ := s.server.deployer.CheckRebootNeeded(ctx, client, host.Base)
 		if reboot {
-			hostState, _ := s.server.stateMgr.ReadState(ctx, client)
-			if hostState != nil {
+			s.server.updateState(ctx, client, "Scheduler: health check "+host.Name, func(hostState *state.HostState) {
 				hostState.RebootRequired = true
-				s.server.stateMgr.WriteState(ctx, client, hostState)
-			}
+			})
 		}
 	}
 
