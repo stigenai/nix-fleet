@@ -326,18 +326,7 @@ func TestRenewCertUsesSelectedRoot(t *testing.T) {
 	if err := d.store.SaveHostCert(old); err != nil {
 		t.Fatal(err)
 	}
-	replacement := filepath.Join(t.TempDir(), "root.crt")
-	if err := os.WriteFile(replacement, foreign.CertPEM, 0600); err != nil {
-		t.Fatal(err)
-	}
-	t.Setenv("TEST_ROOT_REPLACEMENT", replacement)
-	t.Setenv("TEST_ROOT_PATH", d.store.GetCACertPath())
-	bin := t.TempDir()
-	script := "#!/bin/sh\nfor last; do :; done\nif [ \"$1\" = --encrypt ]; then cat > \"$last\"; else cp \"$TEST_ROOT_REPLACEMENT\" \"$TEST_ROOT_PATH\" && cat \"$last\"; fi\n"
-	if err := os.WriteFile(filepath.Join(bin, "age"), []byte(script), 0700); err != nil {
-		t.Fatal(err)
-	}
-	t.Setenv("PATH", bin+string(os.PathListSeparator)+os.Getenv("PATH"))
+	replaceCertOnDecrypt(t, d.store.GetCACertPath(), foreign.CertPEM)
 	if _, err := d.RenewCert(t.Context(), "h1", nil, 0); err == nil || !strings.Contains(err.Error(), "the root CA did not sign it") {
 		t.Fatalf("want old certificate trust error, got %v", err)
 	}
@@ -345,6 +334,58 @@ func TestRenewCertUsesSelectedRoot(t *testing.T) {
 	if err != nil || !bytes.Equal(got, old.CertPEM) {
 		t.Fatalf("old host certificate changed: %v", err)
 	}
+}
+
+func TestRenewCertRefusesReplacedIntermediate(t *testing.T) {
+	d, ca := renewFixture(t)
+	selected, err := ca.InitIntermediateCA(DefaultIntermediateCAConfig())
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := d.store.SaveIntermediateCA(selected); err != nil {
+		t.Fatal(err)
+	}
+	foreignRoot, err := InitCA(&CAConfig{CommonName: ca.Certificate.Subject.CommonName, Validity: 10 * 365 * 24 * time.Hour})
+	if err != nil {
+		t.Fatal(err)
+	}
+	foreign, err := foreignRoot.InitIntermediateCA(DefaultIntermediateCAConfig())
+	if err != nil {
+		t.Fatal(err)
+	}
+	old, err := foreign.IssueCert(&CertRequest{Hostname: "h1", SANs: []string{"foreign.example.com"}, Validity: 48 * time.Hour})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := d.store.SaveHostCert(old); err != nil {
+		t.Fatal(err)
+	}
+	replaceCertOnDecrypt(t, d.store.GetIntermediateCertPath(), foreign.CertPEM)
+	hosts := filepath.Join(d.store.baseDir, "hosts")
+	before := tree(t, hosts)
+	_, err = d.RenewCert(t.Context(), "h1", nil, 0)
+	if err == nil || !strings.Contains(err.Error(), "the root CA did not sign the intermediate CA") {
+		t.Fatalf("want intermediate CA trust error, got %v", err)
+	}
+	if !reflect.DeepEqual(before, tree(t, hosts)) {
+		t.Fatal("host files changed")
+	}
+}
+
+func replaceCertOnDecrypt(t *testing.T, path string, certPEM []byte) {
+	t.Helper()
+	replacement := filepath.Join(t.TempDir(), "replacement.crt")
+	if err := os.WriteFile(replacement, certPEM, 0600); err != nil {
+		t.Fatal(err)
+	}
+	t.Setenv("TEST_CERT_REPLACEMENT", replacement)
+	t.Setenv("TEST_CERT_PATH", path)
+	bin := t.TempDir()
+	script := "#!/bin/sh\nfor last; do :; done\nif [ \"$1\" = --encrypt ]; then cat > \"$last\"; else cp \"$TEST_CERT_REPLACEMENT\" \"$TEST_CERT_PATH\" && cat \"$last\"; fi\n"
+	if err := os.WriteFile(filepath.Join(bin, "age"), []byte(script), 0700); err != nil {
+		t.Fatal(err)
+	}
+	t.Setenv("PATH", bin+string(os.PathListSeparator)+os.Getenv("PATH"))
 }
 
 func TestRenewCertRootOnly(t *testing.T) {
