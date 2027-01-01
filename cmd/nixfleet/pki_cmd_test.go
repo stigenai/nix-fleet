@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"crypto/tls"
 	"crypto/x509"
+	"encoding/json"
 	"encoding/pem"
 	"fmt"
 	"io/fs"
@@ -12,6 +13,7 @@ import (
 	"os"
 	"path/filepath"
 	"reflect"
+	"runtime"
 	"slices"
 	"strings"
 	"sync"
@@ -557,6 +559,78 @@ fi
 		t.Fatalf("%v\n%s", err, out)
 	}
 	return dir
+}
+
+func TestPKIPublicCAOutputs(t *testing.T) {
+	dir := pkiDir(t)
+	run := func(t *testing.T, args ...string) string {
+		t.Helper()
+		out, err := runCLI(t, append(append([]string{"pki"}, args...), "--pki-dir", dir)...)
+		if err != nil {
+			t.Fatal(err)
+		}
+		return out
+	}
+	run(t, "issue", "h1", "--config", pkiConfig(t, ""))
+	path := filepath.Join(dir, "ca", "root.crt")
+	want, err := os.ReadFile(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	extra := pem.EncodeToMemory(&pem.Block{Type: "PRIVATE KEY", Bytes: []byte("fixture")})
+	if err := os.WriteFile(path, append(bytes.Clone(want), extra...), 0644); err != nil {
+		t.Fatal(err)
+	}
+	t.Run("export", func(t *testing.T) {
+		if run(t, "export") != string(want) {
+			t.Fatal("CA export differs from the expected certificate")
+		}
+	})
+	t.Run("trust", func(t *testing.T) {
+		if runtime.GOOS == "linux" {
+			_, debianErr := os.Stat("/usr/local/share/ca-certificates")
+			_, rhelErr := os.Stat("/etc/pki/ca-trust/source/anchors")
+			if debianErr != nil && rhelErr != nil {
+				t.Skip("No supported Linux trust store")
+			}
+		} else if runtime.GOOS != "darwin" {
+			t.Skip("No supported trust store")
+		}
+		bin := t.TempDir()
+		if err := os.WriteFile(filepath.Join(bin, "sudo"), []byte(`#!/bin/sh
+case "$1" in
+  cp) cp "$2" "$CA_CAPTURE" ;;
+  security) for last; do :; done; cp "$last" "$CA_CAPTURE" ;;
+  update-ca-certificates|update-ca-trust) exit 0 ;;
+  *) exit 1 ;;
+esac
+`), 0700); err != nil {
+			t.Fatal(err)
+		}
+		capture := filepath.Join(bin, "ca.crt")
+		t.Setenv("CA_CAPTURE", capture)
+		t.Setenv("PATH", bin+string(os.PathListSeparator)+os.Getenv("PATH"))
+		run(t, "trust")
+		got, err := os.ReadFile(capture)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if !bytes.Equal(got, want) {
+			t.Fatal("Trust command received a different CA certificate bundle")
+		}
+	})
+	t.Run("secret", func(t *testing.T) {
+		out := run(t, "certmanager", "export", "--hostname", "h1")
+		var secret struct {
+			Data map[string][]byte `json:"data"`
+		}
+		if err := json.Unmarshal([]byte(out), &secret); err != nil {
+			t.Fatal(err)
+		}
+		if !bytes.Equal(secret.Data["ca.crt"], want) {
+			t.Fatal("Secret CA data differs from the expected certificate")
+		}
+	})
 }
 
 func TestPKIIssueRefusesUnsignedIntermediate(t *testing.T) {
