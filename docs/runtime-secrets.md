@@ -80,6 +80,9 @@ the host. `nixfleet pull-mode install` installs the script with mode 0700.
 The Nix-generated script includes `webhook.secret` in the Nix store.
 Use `webhook.secretFile` to keep the key out of that script.
 
+If the inline signer fails, the script does not send the notification. It logs
+`WARNING: webhook signer failed, notification not sent` and the pull continues.
+
 Run `nixfleet pull-mode install` again with the updated binary on hosts with an older CLI-installed script.
 Review who could read the old script or Nix store artifacts.
 Rotate exposed keys and coordinate cleanup of old artifacts.
