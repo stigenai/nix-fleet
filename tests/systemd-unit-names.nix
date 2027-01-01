@@ -101,6 +101,8 @@ mkCheck "systemd-unit-names" (
     "a.service.d/b.conf"
     "a/service"
     "aservice"
+    "a."
+    "a.servicetimer"
   ]
   // rows "accepted unit" unitNames true [
     "a.service"
