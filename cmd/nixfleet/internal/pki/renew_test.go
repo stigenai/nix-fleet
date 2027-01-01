@@ -35,6 +35,19 @@ func (u certUploads) ExecSudoStdin(_ context.Context, command string, data []byt
 	return &ssh.ExecResult{}, nil
 }
 
+func TestDeployRejectsMissingCAFile(t *testing.T) {
+	store := NewStore(t.TempDir(), nil, nil)
+	if _, err := store.LoadPublicCACert(); !errors.Is(err, fs.ErrNotExist) {
+		t.Fatalf("LoadPublicCACert error = %v, want a missing file error", err)
+	}
+	d := &Deployer{store: store, config: DefaultDeployConfig()}
+	uploads := certUploads{}
+	result := d.Deploy(t.Context(), uploads, &inventory.Host{Name: "h1"})
+	if result.Success || result.CADeployed || len(uploads) != 0 {
+		t.Fatal("deployment must fail without uploads when the CA file is absent")
+	}
+}
+
 func TestDeploySendsChain(t *testing.T) {
 	d, ca := renewFixture(t)
 	d.config = DefaultDeployConfig()
