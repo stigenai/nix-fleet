@@ -13,7 +13,7 @@ var (
 )
 
 // SystemdService returns the service unit if all paths contain only supported characters.
-func SystemdService(nixfleetPath, configFile, pkiDir string, identities []string) (string, error) {
+func SystemdService(nixfleetPath, pkiDir string, identities, recipients []string) (string, error) {
 	if !systemdServicePath.MatchString(nixfleetPath) {
 		return "", fmt.Errorf("unsupported executable path %q", nixfleetPath)
 	}
@@ -28,12 +28,9 @@ func SystemdService(nixfleetPath, configFile, pkiDir string, identities []string
 		identityArgs += fmt.Sprintf(" --identity %s", id)
 	}
 
-	configArg := ""
-	if configFile != "" {
-		if !systemdServicePath.MatchString(configFile) {
-			return "", fmt.Errorf("unsupported --config path %q", configFile)
-		}
-		configArg = fmt.Sprintf(" --config %s", configFile)
+	recipientArgs := ""
+	for _, recipient := range recipients {
+		recipientArgs += fmt.Sprintf(" --recipient %s", recipient)
 	}
 
 	return fmt.Sprintf(`[Unit]
@@ -54,7 +51,7 @@ ReadWritePaths=%s
 
 [Install]
 WantedBy=multi-user.target
-`, nixfleetPath, pkiDir, identityArgs, configArg, pkiDir), nil
+`, nixfleetPath, pkiDir, identityArgs, recipientArgs, pkiDir), nil
 }
 
 // SystemdTimer returns the systemd timer unit content

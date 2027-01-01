@@ -2,6 +2,7 @@ package main
 
 import (
 	"bytes"
+	"crypto/tls"
 	"crypto/x509"
 	"encoding/pem"
 	"fmt"
@@ -308,6 +309,26 @@ func TestPKIRenewUnreadableCertMultipleHosts(t *testing.T) {
 	}
 }
 
+// A failed renewal must not hide an unreadable certificate, or the reverse.
+func TestPKIRenewUnreadableCertAndFailedRenewal(t *testing.T) {
+	dir := pkiDir(t)
+	if out, err := runCLI(t, "pki", "issue", "h2", "--pki-dir", dir, "--recipient", "age1x"); err != nil {
+		t.Fatalf("%v\n%s", err, out)
+	}
+	hostDir := filepath.Join(dir, "hosts", "h1")
+	if err := os.MkdirAll(hostDir, 0700); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(hostDir, "host.crt"), []byte("x"), 0600); err != nil {
+		t.Fatal(err)
+	}
+	t.Setenv("AGE_TEST_FAIL", filepath.Join(t.TempDir(), "failed"))
+	_, err := runCLI(t, "pki", "renew", "--days", "400", "--pki-dir", dir, "--recipient", "age1x")
+	if err == nil || !strings.Contains(err.Error(), "renewal failed for 1 host(s)") || !strings.Contains(err.Error(), `"h1": `) {
+		t.Fatalf("error = %v, want the failed renewal and unreadable h1", err)
+	}
+}
+
 func TestPKIInstallTimerPathPolicy(t *testing.T) {
 	t.Cleanup(func() { rootCmd() })
 	cwd := t.TempDir()
@@ -326,7 +347,7 @@ func TestPKIInstallTimerPathPolicy(t *testing.T) {
 	})
 	run := func(t *testing.T, args ...string) (string, error) {
 		t.Helper()
-		return runCLI(t, append([]string{"pki", "install-timer", "--dry-run"}, args...)...)
+		return runCLI(t, append([]string{"pki", "install-timer", "--dry-run", "-r", "age1x"}, args...)...)
 	}
 	reject := func(t *testing.T, field string, args ...string) {
 		t.Helper()
@@ -364,13 +385,12 @@ func TestPKIInstallTimerPathPolicy(t *testing.T) {
 		t.Fatal(err)
 	}
 	for _, tc := range []struct {
-		name, dir, config string
-		args, identities  []string
+		name, dir        string
+		args, identities []string
 	}{
-		{name: "default", dir: filepath.Join(cwd, "secrets/pki"), args: []string{"--config="}},
+		{name: "default", dir: filepath.Join(cwd, "secrets/pki")},
 		{name: "relative", dir: filepath.Join(cwd, "pki"), args: []string{"--pki-dir", "./pki", "--identity", "first", "--identity", "/second"}, identities: []string{filepath.Join(cwd, "first"), "/second"}},
 		{name: "punctuation", dir: "/srv/pki-1.0+test@a=b:c", args: []string{"--pki-dir", "/srv/pki-1.0+test@a=b:c"}},
-		{name: "config", dir: filepath.Join(cwd, "secrets/pki"), args: []string{"--config", "pki.yaml"}, config: filepath.Join(cwd, "pki.yaml")},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			out, err := run(t, tc.args...)
@@ -381,9 +401,7 @@ func TestPKIInstallTimerPathPolicy(t *testing.T) {
 			for _, id := range tc.identities {
 				wantExec += " --identity " + id
 			}
-			if tc.config != "" {
-				wantExec += " --config " + tc.config
-			}
+			wantExec += " --recipient age1x"
 			var execLines, writeLines []string
 			for _, line := range strings.Split(out, "\n") {
 				if value, ok := strings.CutPrefix(line, "ExecStart="); ok {
@@ -395,9 +413,6 @@ func TestPKIInstallTimerPathPolicy(t *testing.T) {
 			}
 			if !slices.Equal(execLines, []string{wantExec}) || !slices.Equal(writeLines, []string{tc.dir}) {
 				t.Fatalf("ExecStart %q, want %q; ReadWritePaths %q, want %q", execLines, wantExec, writeLines, tc.dir)
-			}
-			if tc.config != "" {
-				return
 			}
 			words := strings.Split(execLines[0], " ")
 			if words[0] != executable || words[1] != "pki" || words[2] != "renew" {
@@ -414,6 +429,51 @@ func TestPKIInstallTimerPathPolicy(t *testing.T) {
 			ids, err := renew.Flags().GetStringSlice("identity")
 			if err != nil || !slices.Equal(ids, tc.identities) || renew.Flags().NArg() != 0 {
 				t.Errorf("renew identity = %q, %v; want %q and no hosts, got %q", ids, err, tc.identities, renew.Flags().Args())
+			}
+		})
+	}
+}
+
+func TestPKIChainCollision(t *testing.T) {
+	for _, tc := range []struct {
+		name  string
+		setup [][]string
+		write []string
+	}{
+		{"renew", [][]string{{"issue", "h1"}, {"issue", "h1", "--name", "host.chain"}, {"issue", "h1", "--name", "host.chain"}}, []string{"renew", "h1", "--force", "--recipient", "age1x"}},
+		{"default issue", [][]string{{"issue", "h1", "--name", "host.chain"}, {"init-intermediate", "--recipient", "age1x"}}, []string{"issue", "h1"}},
+		{"named issue without chain", [][]string{{"issue", "h1", "--name", "web.chain"}}, []string{"issue", "h1", "--name", "web"}},
+		{"replace chain", [][]string{{"issue", "h1", "--name", "web.chain"}, {"init-intermediate", "--recipient", "age1x"}}, []string{"issue", "h1", "--name", "web"}},
+		{"replace with named leaf", [][]string{{"init-intermediate", "--recipient", "age1x"}, {"issue", "h1"}}, []string{"issue", "h1", "--name", "host.chain"}},
+		{"replace with mixed-case named leaf", [][]string{{"init-intermediate", "--recipient", "age1x"}, {"issue", "h1"}}, []string{"issue", "h1", "--name", "host.CHAIN"}},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			dir := pkiDir(t)
+			config := pkiConfig(t, "")
+			run := func(args []string) (string, error) {
+				if args[0] == "issue" {
+					args = append(args, "--config", config)
+				}
+				return runCLI(t, append(append([]string{"pki"}, args...), "--pki-dir", dir)...)
+			}
+			for _, args := range tc.setup {
+				if out, err := run(args); err != nil {
+					t.Fatalf("setup: %v\n%s", err, out)
+				}
+			}
+			if tc.name == "replace with mixed-case named leaf" {
+				hostDir := filepath.Join(dir, "hosts", "h1")
+				if err := os.Rename(filepath.Join(hostDir, "host.chain.crt"), filepath.Join(hostDir, "host.CHAIN.crt")); err != nil {
+					t.Fatal(err)
+				}
+			}
+			before := fileTree(t, dir)
+			out, err := run(tc.write)
+			if err == nil || !strings.Contains(out+err.Error(), "certificate chain conflict") {
+				t.Errorf("expected chain conflict: %v\n%s", err, out)
+			}
+			if !maps.Equal(fileTree(t, dir), before) {
+				t.Error("PKI files changed after conflict")
 			}
 		})
 	}
@@ -472,7 +532,20 @@ func pkiDir(t *testing.T) string {
 	// rootCmd() resets the global flags that a run leaves set.
 	t.Cleanup(func() { rootCmd() })
 	bin := t.TempDir()
-	script := "#!/bin/sh\nfor last; do :; done\nif [ \"$1\" = --encrypt ]; then cat > \"$last\"; else cat \"$last\"; fi\n"
+	script := `#!/bin/sh
+if [ -n "$AGE_TEST_LOG" ]; then printf '%s\n' "$@" >> "$AGE_TEST_LOG"; fi
+for last; do :; done
+if [ "$1" = --encrypt ]; then
+  if [ -n "$AGE_TEST_FAIL" ] && [ ! -e "$AGE_TEST_FAIL" ]; then
+    printf partial > "$last" || exit 2
+    touch "$AGE_TEST_FAIL"
+    exit 1
+  fi
+  cat > "$last"
+else
+  cat "$last"
+fi
+`
 	if err := os.WriteFile(filepath.Join(bin, "age"), []byte(script), 0700); err != nil {
 		t.Fatal(err)
 	}
@@ -482,6 +555,32 @@ func pkiDir(t *testing.T) string {
 		t.Fatalf("%v\n%s", err, out)
 	}
 	return dir
+}
+
+func TestPKIRenewOldChain(t *testing.T) {
+	dir := pkiDir(t)
+	config := pkiConfig(t, "")
+	for _, args := range [][]string{
+		{"init-intermediate", "--recipient", "age1x"},
+		{"issue", "h1", "--config", config},
+		{"renew", "h1", "--force", "--recipient", "age1x"},
+	} {
+		if out, err := runCLI(t, append(append([]string{"pki"}, args...), "--pki-dir", dir)...); err != nil {
+			t.Fatalf("%v\n%s", err, out)
+		}
+		if args[0] == "issue" {
+			if _, err := os.Stat(filepath.Join(dir, "hosts", "h1", "host.chain.crt")); err != nil {
+				t.Fatal(err)
+			}
+		}
+	}
+	host := filepath.Join(dir, "hosts", "h1")
+	if _, err := os.Stat(filepath.Join(host, "host.chain.crt")); !os.IsNotExist(err) {
+		t.Errorf("expected old chain to be absent: %v", err)
+	}
+	if _, err := tls.LoadX509KeyPair(filepath.Join(host, "host.crt"), filepath.Join(host, "host.key.age")); err != nil {
+		t.Fatal(err)
+	}
 }
 
 // issueWithConfig runs pki issue h1 with a config and a new CA.
@@ -772,6 +871,81 @@ func TestPKIInitValidityFlagWinsOverConfig(t *testing.T) {
 	}
 }
 
+func TestPKIRenewFailure(t *testing.T) {
+	dir := pkiDir(t)
+	for _, args := range [][]string{
+		nil,
+		{"--identity", "identity"},
+		{"--recipient", "age1x", "-r", " "},
+	} {
+		if _, err := runCLI(t, append([]string{"pki", "renew", "--pki-dir", dir}, args...)...); err == nil || !strings.Contains(err.Error(), "--recipient") || strings.Contains(err.Error(), "unknown flag") {
+			t.Errorf("expected recipient error, got %v", err)
+		}
+	}
+}
+
+func TestPKIRenewSuccess(t *testing.T) {
+	dir := pkiDir(t)
+	config := filepath.Join(t.TempDir(), "pki.yaml")
+	yaml := "recipients: [age1x]\nhosts:\n  h-1.example:\n    sans: [service.example]\n"
+	if err := os.WriteFile(config, []byte(yaml), 0600); err != nil {
+		t.Fatal(err)
+	}
+	if out, err := runCLI(t, "pki", "issue", "h-1.example", "--config", config, "--pki-dir", dir); err != nil {
+		t.Fatalf("%v\n%s", err, out)
+	}
+	readHostFile := func(name string) []byte {
+		t.Helper()
+		data, err := os.ReadFile(filepath.Join(dir, "hosts", "h-1.example", name))
+		if err != nil {
+			t.Fatal(err)
+		}
+		return data
+	}
+	oldKey := readHostFile("host.key.age")
+	oldCert := readHostFile("host.crt")
+	log := filepath.Join(t.TempDir(), "age-args")
+	t.Setenv("AGE_TEST_LOG", log)
+	if out, err := runCLI(t, "pki", "renew", "--force", "--pki-dir", dir, "--recipient", "age1x", "-r", "age1y", "--identity", "identity", "h-1.example"); err != nil {
+		t.Fatalf("%v\n%s", err, out)
+	}
+	cert := readHostFile("host.crt")
+	if string(cert) == string(oldCert) {
+		t.Fatal("renew did not replace the certificate")
+	}
+	ageArgs, err := os.ReadFile(log)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !strings.HasPrefix(string(ageArgs), "--decrypt\n-i\nidentity\n") ||
+		!strings.Contains(string(ageArgs), "--encrypt\n--armor\n-r\nage1x\n-r\nage1y\n-o\n") ||
+		strings.Count(string(ageArgs), "\n-i\n") != 1 {
+		t.Fatalf("unexpected age arguments: %s", ageArgs)
+	}
+	if _, err := tls.X509KeyPair(cert, readHostFile("host.key.age")); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := tls.X509KeyPair(cert, oldKey); err == nil {
+		t.Fatal("renewed certificate matches old key")
+	}
+	info, err := pki.ParseCertInfo(cert)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !slices.Contains(info.SANs, "service.example") {
+		t.Errorf("SANs = %v, want service.example", info.SANs)
+	}
+}
+
+func TestPKIRenewHostPath(t *testing.T) {
+	dir := pkiDir(t)
+	for _, host := range []string{"", ".", "..", "/absolute", "a/b", "../outside", `a\b`} {
+		if _, err := runCLI(t, "pki", "renew", "--pki-dir", dir, "-r", "age1x", "--force", "--", host); err == nil || !strings.Contains(err.Error(), "invalid host name") {
+			t.Errorf("host %q: expected invalid host name, got %v", host, err)
+		}
+	}
+}
+
 func TestPKIRenewValidityFlag(t *testing.T) {
 	for _, tc := range []struct {
 		args []string
@@ -789,6 +963,145 @@ func TestPKIRenewValidityFlag(t *testing.T) {
 			t.Errorf("%v: validity = %v, %v, want %v", tc.args, got, err, tc.want)
 		}
 	}
+}
+
+func TestPKIRenewBatch(t *testing.T) {
+	dir := pkiDir(t)
+	config := filepath.Join(t.TempDir(), "pki.yaml")
+	if err := os.WriteFile(config, []byte("recipients: [age1x]\nhosts:\n  h1: {}\n  h2: {}\n"), 0600); err != nil {
+		t.Fatal(err)
+	}
+	if out, err := runCLI(t, "pki", "issue", "h1", "--config", config, "--pki-dir", dir); err != nil {
+		t.Fatalf("%v\n%s", err, out)
+	}
+	certPath := filepath.Join(dir, "hosts", "h1", "host.crt")
+	readCert := func(path string) string {
+		t.Helper()
+		data, err := os.ReadFile(path)
+		if err != nil {
+			t.Fatal(err)
+		}
+		return string(data)
+	}
+	old := readCert(certPath)
+	args := []string{"pki", "renew", "--pki-dir", dir, "-r", "age1x"}
+	if _, err := runCLI(t, append(slices.Clone(args), "missing", "h1")...); err == nil || !strings.Contains(err.Error(), "1 host(s)") {
+		t.Fatalf("expected one host failure, got %v", err)
+	}
+	if readCert(certPath) != old {
+		t.Fatal("renew changed a host outside the renewal window")
+	}
+	if _, err := runCLI(t, append(slices.Clone(args), "--days", "400", "missing", "h1")...); err == nil || !strings.Contains(err.Error(), "1 host(s)") {
+		t.Fatalf("expected one host failure, got %v", err)
+	}
+	if readCert(certPath) == old {
+		t.Fatal("renew did not continue to the next host")
+	}
+	old = readCert(certPath)
+	if out, err := runCLI(t, append(slices.Clone(args), "--days", "400")...); err != nil {
+		t.Fatalf("%v\n%s", err, out)
+	}
+	if readCert(certPath) == old {
+		t.Fatal("renew did not select the due host")
+	}
+	hostDir := filepath.Dir(certPath)
+	snapshot := func() string {
+		t.Helper()
+		entries, err := os.ReadDir(hostDir)
+		if err != nil {
+			t.Fatal(err)
+		}
+		var files strings.Builder
+		for _, entry := range entries {
+			data, err := os.ReadFile(filepath.Join(hostDir, entry.Name()))
+			if err != nil {
+				t.Fatal(err)
+			}
+			files.WriteString(entry.Name() + "\x00" + string(data) + "\x00")
+		}
+		return files.String()
+	}
+	if out, err := runCLI(t, "pki", "issue", "h2", "--config", config, "--pki-dir", dir); err != nil {
+		t.Fatalf("%v\n%s", err, out)
+	}
+	secondCert := filepath.Join(dir, "hosts", "h2", "host.crt")
+	secondBefore := readCert(secondCert)
+	before := snapshot()
+	marker := filepath.Join(t.TempDir(), "partial-write")
+	t.Setenv("AGE_TEST_FAIL", marker)
+	for _, args := range [][]string{
+		{"--force", "h1"},
+		{"--force", "-r", "age1x", "h1", "h2"},
+	} {
+		if _, err := runCLI(t, append([]string{"pki", "renew", "--pki-dir", dir}, args...)...); err == nil {
+			t.Fatal("expected renewal error")
+		}
+		if snapshot() != before {
+			t.Fatal("failed renewal changed host files")
+		}
+	}
+	if _, err := os.Stat(marker); err != nil {
+		t.Fatal("fake age did not write partial output:", err)
+	}
+	if readCert(secondCert) == secondBefore {
+		t.Fatal("renew did not continue after the first host failed to encrypt its key")
+	}
+}
+
+func TestPKIInstallTimerRecipients(t *testing.T) {
+	t.Cleanup(func() { rootCmd() })
+	base := []string{"pki", "install-timer", "--dry-run"}
+	for _, args := range [][]string{
+		nil, {"-r", ""}, {"-r", "age1x\nUser=root"}, {"-r", "age1%h"},
+		{"-r", "age1$x"}, {"-r", "age1x age1y"}, {"-r", "AGE-SECRET-KEY-1EXAMPLE"},
+		{"-r", "age1"}, {"-r", "age1X"}, {"-r", "age1x", "-r", "age1%h"},
+	} {
+		out, err := runCLI(t, append(slices.Clone(base), args...)...)
+		if err == nil || !strings.Contains(err.Error(), "--recipient") || strings.Contains(out, "ExecStart=") {
+			t.Errorf("expected recipient error before output for %q, got %v", args, err)
+		}
+	}
+	for _, flag := range []string{"--config", "-c"} {
+		if out, err := runCLI(t, append(slices.Clone(base), "-r", "age1x", flag, "pki.yaml")...); err == nil || strings.Contains(out, "ExecStart=") {
+			t.Errorf("expected %s to fail before unit generation", flag)
+		}
+	}
+	out, err := runCLI(t, append(slices.Clone(base), "-r", "age1x", "--recipient", "age1y",
+		"--pki-dir", "pki", "--identity", "first", "--identity", "second", "--schedule", "weekly")...)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !strings.Contains(out, "OnCalendar=weekly\n") {
+		t.Fatal("timer did not use the requested schedule")
+	}
+	for _, line := range strings.Split(out, "\n") {
+		if !strings.HasPrefix(line, "ExecStart=") {
+			continue
+		}
+		fields := strings.Fields(strings.TrimPrefix(line, "ExecStart="))
+		if len(fields) < 3 || !filepath.IsAbs(fields[0]) || !slices.Equal(fields[1:3], []string{"pki", "renew"}) {
+			t.Fatalf("invalid ExecStart: %s", line)
+		}
+		renew := pkiRenewCmd()
+		if err := renew.ParseFlags(fields[3:]); err != nil {
+			t.Fatal(err)
+		}
+		flags := renew.Flags()
+		dir, _ := flags.GetString("pki-dir")
+		recipients, _ := flags.GetStringArray("recipient")
+		identities, _ := flags.GetStringSlice("identity")
+		wd, err := os.Getwd()
+		if err != nil {
+			t.Fatal(err)
+		}
+		if dir != filepath.Join(wd, "pki") || flags.NArg() != 0 ||
+			!slices.Equal(recipients, []string{"age1x", "age1y"}) ||
+			!slices.Equal(identities, []string{filepath.Join(wd, "first"), filepath.Join(wd, "second")}) {
+			t.Fatalf("unexpected renew arguments: %s", line)
+		}
+		return
+	}
+	t.Fatal("no ExecStart in service")
 }
 
 // The command passes --validity to the renewal. A negative value shows that,
@@ -928,7 +1241,7 @@ func TestPKIRenewWarnsAboutInvalidDirectory(t *testing.T) {
 	writer := log.Writer()
 	t.Cleanup(func() { log.SetOutput(writer) })
 	log.SetOutput(&warnings)
-	out, err := runCLI(t, "pki", "renew", "--force", "--days", "0", "--pki-dir", dir)
+	out, err := runCLI(t, "pki", "renew", "--force", "--days", "0", "--pki-dir", dir, "-r", "age1x")
 	if err != nil || !strings.Contains(out, "No certificates need renewal") {
 		t.Fatalf("renew = %q, %v", out, err)
 	}
@@ -963,7 +1276,7 @@ func TestPKIOutputQuotesDirectoryNames(t *testing.T) {
 				t.Cleanup(func() { log.SetOutput(writer) })
 				log.SetOutput(&warnings)
 				before := fileTree(t, dir)
-				out, err := runCLI(t, "pki", "renew", "--days", "400", "--pki-dir", dir)
+				out, err := runCLI(t, "pki", "renew", "--days", "400", "--pki-dir", dir, "--recipient", "age1x")
 				if err != nil || !strings.Contains(out, "No certificates need renewal") || strings.Contains(out+warnings.String(), raw) {
 					t.Errorf("renew = %q, %v, warning = %q", out, err, &warnings)
 				}
@@ -974,7 +1287,7 @@ func TestPKIOutputQuotesDirectoryNames(t *testing.T) {
 					t.Error("PKI files changed")
 				}
 			case "renew_argument":
-				out, err := runCLI(t, "pki", "renew", "--force", "--pki-dir", dir, raw)
+				out, err := runCLI(t, "pki", "renew", "--force", "--pki-dir", dir, "--recipient", "age1x", raw)
 				if err == nil || !strings.Contains(err.Error(), "invalid host name \""+quoted+"\"") || strings.Contains(out+err.Error(), raw) {
 					t.Errorf("renew = %q, %v", out, err)
 				}
@@ -1024,7 +1337,11 @@ func TestPKIRenewRevokePathNames(t *testing.T) {
 		t.Run(strings.Join(args, " "), func(t *testing.T) {
 			root, dir := fixture(t)
 			before := fileTree(t, root)
-			out, err := runCLI(t, append(append([]string{"pki"}, args...), "--pki-dir", dir)...)
+			cliArgs := append(append([]string{"pki"}, args...), "--pki-dir", dir)
+			if args[0] == "renew" {
+				cliArgs = append(cliArgs, "-r", "age1x")
+			}
+			out, err := runCLI(t, cliArgs...)
 			if err == nil || !strings.Contains(err.Error(), "invalid host name") {
 				t.Errorf("error = %v, want invalid host name", err)
 			}
@@ -1039,7 +1356,7 @@ func TestPKIRenewRevokePathNames(t *testing.T) {
 
 	t.Run("good", func(t *testing.T) {
 		_, dir := fixture(t)
-		out, err := runCLI(t, "pki", "renew", "h1", "--pki-dir", dir)
+		out, err := runCLI(t, "pki", "renew", "h1", "--pki-dir", dir, "-r", "age1x")
 		if err != nil || !strings.Contains(out, "h1: skipping") {
 			t.Errorf("renew = %q, %v, want a skip", out, err)
 		}

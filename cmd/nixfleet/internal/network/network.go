@@ -147,7 +147,7 @@ func httpClient(cfg Config) (*http.Client, error) {
 }
 
 // Printable returns s with each non-printable rune as its Go escape. Use it on
-// switch text before the text goes to a terminal.
+// device text before the text goes to a terminal.
 func Printable(s string) string {
 	var b strings.Builder
 	for _, r := range s {
