@@ -1,6 +1,7 @@
 package pki
 
 import (
+	"bytes"
 	"context"
 	"crypto/ecdsa"
 	"crypto/ed25519"
@@ -444,8 +445,8 @@ type KubernetesSecret struct {
 	Data       map[string]string `json:"data"`
 }
 
-// ExportToK8sSecret exports a certificate as a Kubernetes TLS secret
-// If the certificate has a chain (from intermediate CA), the full chain is exported
+// ExportToK8sSecret exports a host certificate as a Kubernetes TLS Secret.
+// It uses the chain only if the chain starts with the host certificate.
 func ExportToK8sSecret(cert *IssuedCert, caCert []byte, namespace, secretName string) (*KubernetesSecret, error) {
 	if namespace == "" {
 		namespace = "default"
@@ -457,11 +458,10 @@ func ExportToK8sSecret(cert *IssuedCert, caCert []byte, namespace, secretName st
 		}
 	}
 
-	// Use chain if available (cert + intermediate + root), otherwise just the cert
-	certData := cert.CertPEM
-	if len(cert.ChainPEM) > 0 {
-		certData = cert.ChainPEM
+	if _, err := ParseCertInfo(cert.CertPEM); err != nil {
+		return nil, fmt.Errorf("checking host certificate: %w", err)
 	}
+	certData := cert.DeployPEM()
 
 	secret := &KubernetesSecret{
 		APIVersion: "v1",
@@ -479,7 +479,7 @@ func ExportToK8sSecret(cert *IssuedCert, caCert []byte, namespace, secretName st
 				"nixfleet.io/serial":     cert.Serial,
 				"nixfleet.io/expires":    cert.NotAfter.Format(time.RFC3339),
 				"nixfleet.io/thumbprint": cert.Thumbprint,
-				"nixfleet.io/has-chain":  fmt.Sprintf("%t", len(cert.ChainPEM) > 0),
+				"nixfleet.io/has-chain":  fmt.Sprintf("%t", bytes.Count(certData, []byte("-----BEGIN CERTIFICATE-----")) > 1),
 			},
 		},
 		Data: map[string]string{
