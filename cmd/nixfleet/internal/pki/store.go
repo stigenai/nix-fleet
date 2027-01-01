@@ -200,6 +200,7 @@ func certFileName(hostname, certName string) (string, error) {
 // SaveHostCert saves a host certificate and encrypted private key
 // Supports named certificates: secrets/pki/hosts/{hostname}/{name}.crt
 // If the certificate includes a chain (from intermediate CA), saves it as {name}.chain.crt
+// A chain path must not overlap a separate named certificate.
 func (s *Store) SaveHostCert(cert *IssuedCert) error {
 	certName, err := certFileName(cert.Hostname, cert.Name)
 	if err != nil {
@@ -211,24 +212,53 @@ func (s *Store) SaveHostCert(cert *IssuedCert) error {
 		return fmt.Errorf("creating host directory: %w", err)
 	}
 
-	// Save certificate (public)
-	certPath := filepath.Join(hostDir, certName+".crt")
-	if err := os.WriteFile(certPath, cert.CertPEM, 0644); err != nil {
-		return fmt.Errorf("writing host certificate: %w", err)
+	chainName := certName + ".chain.crt"
+	if _, err := os.Lstat(filepath.Join(hostDir, certName+".chain.key.age")); !os.IsNotExist(err) {
+		return fmt.Errorf("certificate chain conflict: %q may belong to a named certificate", chainName)
 	}
-
-	// Save chain if present (cert + intermediate + root)
-	if len(cert.ChainPEM) > 0 {
-		chainPath := filepath.Join(hostDir, certName+".chain.crt")
-		if err := os.WriteFile(chainPath, cert.ChainPEM, 0644); err != nil {
-			return fmt.Errorf("writing certificate chain: %w", err)
+	keyName := certName + ".key.age"
+	if strings.HasSuffix(strings.ToLower(certName), ".chain") {
+		_, keyErr := os.Lstat(filepath.Join(hostDir, keyName))
+		if _, certErr := os.Lstat(filepath.Join(hostDir, certName+".crt")); keyErr != nil && !os.IsNotExist(certErr) {
+			return fmt.Errorf("certificate chain conflict: %q may be a chain file", certName+".crt")
 		}
 	}
 
-	// Encrypt and save private key
-	keyPath := filepath.Join(hostDir, certName+".key.age")
+	stage, err := os.MkdirTemp(hostDir, ".pki-")
+	if err != nil {
+		return fmt.Errorf("create host staging directory: %w", err)
+	}
+	defer func() { _ = os.RemoveAll(stage) }()
+
+	keyPath := filepath.Join(stage, keyName)
 	if err := s.encryptAndSave(cert.KeyPEM, keyPath); err != nil {
 		return fmt.Errorf("encrypting host private key: %w", err)
+	}
+	if err := os.Chmod(keyPath, 0600); err != nil {
+		return fmt.Errorf("set host key permissions: %w", err)
+	}
+
+	files := []string{keyName, certName + ".crt"}
+	if err := os.WriteFile(filepath.Join(stage, files[1]), cert.CertPEM, 0644); err != nil {
+		return fmt.Errorf("write staged host certificate: %w", err)
+	}
+	if len(cert.ChainPEM) > 0 {
+		if err := os.WriteFile(filepath.Join(stage, chainName), cert.ChainPEM, 0644); err != nil {
+			return fmt.Errorf("write staged certificate chain: %w", err)
+		}
+		files = append(files, chainName)
+	}
+
+	// ponytail: Each rename is atomic. Use a generation directory for a group commit.
+	for _, name := range files {
+		if err := os.Rename(filepath.Join(stage, name), filepath.Join(hostDir, name)); err != nil {
+			return fmt.Errorf("publish host file %s: %w", name, err)
+		}
+	}
+	if len(cert.ChainPEM) == 0 {
+		if err := os.Remove(filepath.Join(hostDir, chainName)); err != nil && !os.IsNotExist(err) {
+			return fmt.Errorf("remove old certificate chain: %w", err)
+		}
 	}
 
 	return nil

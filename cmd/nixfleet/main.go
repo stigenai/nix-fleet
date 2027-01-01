@@ -5062,6 +5062,7 @@ func pkiRenewCmd() *cobra.Command {
 	var (
 		pkiDir     string
 		identities []string
+		recipients []string
 		validity   time.Duration
 		days       int
 		force      bool
@@ -5078,10 +5079,17 @@ A renewed certificate keeps the lifetime of the old one, unless you set --validi
 The new certificate cannot end after the CA that signs it.
 
 Examples:
-  nixfleet pki renew --days 30         # Renew certs expiring in 30 days
-  nixfleet pki renew myhost            # Renew cert for myhost
-  nixfleet pki renew --force myhost    # Force renew even if not expiring`,
+  nixfleet pki renew --recipient <public-key> --days 30
+  nixfleet pki renew --recipient <public-key> --force myhost`,
 		RunE: func(cmd *cobra.Command, args []string) error {
+			if len(recipients) == 0 {
+				return fmt.Errorf("at least one --recipient is required")
+			}
+			for _, recipient := range recipients {
+				if strings.TrimSpace(recipient) == "" {
+					return fmt.Errorf("--recipient must not be blank")
+				}
+			}
 			ctx := cmd.Context()
 
 			// Check all hosts before the first renewal, so a refusal changes no file.
@@ -5099,6 +5107,7 @@ Examples:
 			deployer := pki.NewDeployer(&pki.DeployConfig{
 				PKIDir:     pkiDir,
 				Identities: identities,
+				Recipients: recipients,
 			})
 
 			// Determine which certs to renew
@@ -5123,12 +5132,14 @@ Examples:
 
 			fmt.Printf("Renewing %d certificate(s)...\n\n", len(toRenew))
 
+			failures := 0
 			for _, hostname := range toRenew {
 				// Check if cert exists and needs renewal (unless force)
 				if !force && len(args) > 0 {
 					info, err := store.GetCertInfo(hostname)
 					if err != nil {
 						fmt.Printf("%s: certificate not found\n", hostname)
+						failures++
 						continue
 					}
 					if info.DaysLeft > days {
@@ -5141,6 +5152,7 @@ Examples:
 				cert, err := deployer.RenewCert(ctx, hostname, nil, validity)
 				if err != nil {
 					fmt.Printf("%s: renewal failed - %v\n", hostname, err)
+					failures++
 					continue
 				}
 
@@ -5148,12 +5160,16 @@ Examples:
 					hostname, cert.NotAfter.Format("2006-01-02"))
 			}
 
+			if failures > 0 {
+				return fmt.Errorf("renewal failed for %d host(s)", failures)
+			}
 			return nil
 		},
 	}
 
 	cmd.Flags().StringVar(&pkiDir, "pki-dir", "secrets/pki", "Directory for PKI files")
 	cmd.Flags().StringSliceVar(&identities, "identity", nil, "Age identity files for decryption")
+	cmd.Flags().StringArrayVarP(&recipients, "recipient", "r", nil, "Age public recipient for encryption (repeat for each recipient)")
 	cmd.Flags().DurationVar(&validity, "validity", 0, "Validity period for renewed certs, for example 240h (default: the lifetime of the old cert)")
 	cmd.Flags().IntVar(&days, "days", 30, "Renew certs expiring within this many days")
 	cmd.Flags().BoolVar(&force, "force", false, "Force renewal even if cert is not expiring")
@@ -5591,9 +5607,9 @@ Examples:
 
 func pkiInstallTimerCmd() *cobra.Command {
 	var (
-		configFile string
 		pkiDir     string
 		identities []string
+		recipients []string
 		schedule   string
 		unitName   string
 		dryRun     bool
@@ -5614,10 +5630,18 @@ Schedule examples:
   Mon *-*-* 02:00:00 - Every Monday at 2 AM
 
 Examples:
-  nixfleet pki install-timer --config secrets/pki.yaml
-  nixfleet pki install-timer --schedule weekly
-  nixfleet pki install-timer --dry-run  # Preview without installing`,
+  nixfleet pki install-timer --recipient <age-public-key> --schedule weekly
+  nixfleet pki install-timer --recipient <age-public-key> --dry-run`,
 		RunE: func(cmd *cobra.Command, args []string) error {
+			if len(recipients) == 0 {
+				return fmt.Errorf("at least one --recipient is required")
+			}
+			publicRecipient := regexp.MustCompile(`^age1[a-z0-9]+$`)
+			for _, recipient := range recipients {
+				if !publicRecipient.MatchString(recipient) {
+					return fmt.Errorf("--recipient must be a single age public recipient")
+				}
+			}
 			// Get the absolute path to nixfleet binary
 			nixfleetPath, err := os.Executable()
 			if err != nil {
@@ -5650,17 +5674,8 @@ Examples:
 				absIdentities = append(absIdentities, absID)
 			}
 
-			// Resolve config file path
-			absConfig := ""
-			if configFile != "" {
-				absConfig, err = filepath.Abs(configFile)
-				if err != nil {
-					return fmt.Errorf("resolving config path: %w", err)
-				}
-			}
-
 			// Generate systemd units
-			serviceContent, err := pki.SystemdService(nixfleetPath, absConfig, absPkiDir, absIdentities)
+			serviceContent, err := pki.SystemdService(nixfleetPath, absPkiDir, absIdentities, recipients)
 			if err != nil {
 				return err
 			}
@@ -5728,9 +5743,9 @@ Examples:
 		},
 	}
 
-	cmd.Flags().StringVarP(&configFile, "config", "c", "", "PKI config file")
 	cmd.Flags().StringVar(&pkiDir, "pki-dir", "secrets/pki", "Directory for PKI files")
 	cmd.Flags().StringArrayVar(&identities, "identity", nil, "Age identity file for decryption (one path per flag)")
+	cmd.Flags().StringArrayVarP(&recipients, "recipient", "r", nil, "Age public recipient for encryption (repeat for each recipient)")
 	cmd.Flags().StringVar(&schedule, "schedule", "daily", "Timer schedule (systemd calendar format)")
 	cmd.Flags().StringVar(&unitName, "unit-name", "nixfleet-pki-renew", "Name for systemd units")
 	cmd.Flags().BoolVar(&dryRun, "dry-run", false, "Preview units without installing")

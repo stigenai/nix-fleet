@@ -15,6 +15,145 @@ import (
 	"github.com/nixfleet/nixfleet/internal/ssh"
 )
 
+func TestSaveHostCertEncryptionFailure(t *testing.T) {
+	dir := t.TempDir()
+	bin := t.TempDir()
+	t.Setenv("PATH", bin+":"+os.Getenv("PATH"))
+	age := filepath.Join(bin, "age")
+	writeAge := func(script string) {
+		t.Helper()
+		if err := os.WriteFile(age, []byte("#!/bin/sh\nfor last; do :; done\n"+script), 0700); err != nil {
+			t.Fatal(err)
+		}
+	}
+	writeAge("printf encrypted > \"$last\"")
+	store := NewStore(dir, []string{"age1test"}, nil)
+	cert := &IssuedCert{Hostname: "h1", Name: "service", CertPEM: []byte("cert"), ChainPEM: []byte("chain"), KeyPEM: []byte("key")}
+	if err := store.SaveHostCert(cert); err != nil {
+		t.Fatal(err)
+	}
+	writeAge("printf partial > \"$last\" && exit 1")
+	cert.CertPEM, cert.ChainPEM, cert.KeyPEM = []byte("new cert"), nil, []byte("new key")
+	if err := store.SaveHostCert(cert); err == nil {
+		t.Fatal("expected encryption error")
+	}
+	hostDir := filepath.Join(dir, "hosts", "h1")
+	files, err := os.ReadDir(hostDir)
+	if err != nil || len(files) != 3 {
+		t.Fatalf("expected three files: %v, %v", files, err)
+	}
+	for name, want := range map[string]string{"service.crt": "cert", "service.chain.crt": "chain", "service.key.age": "encrypted"} {
+		got, err := os.ReadFile(filepath.Join(hostDir, name))
+		if err != nil || string(got) != want {
+			t.Errorf("%s changed after encryption failed: %v", name, err)
+		}
+	}
+	key, err := os.Stat(filepath.Join(hostDir, "service.key.age"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if key.Mode().Perm() != 0600 {
+		t.Errorf("key mode = %o, want 0600", key.Mode().Perm())
+	}
+	cert.Hostname = "new-host"
+	if err := store.SaveHostCert(cert); err == nil {
+		t.Fatal("expected encryption error on first issue")
+	}
+	files, err = os.ReadDir(filepath.Join(dir, "hosts", cert.Hostname))
+	if err != nil || len(files) != 0 {
+		t.Fatalf("expected no host files: %v, %v", files, err)
+	}
+}
+
+func TestSaveHostCertChain(t *testing.T) {
+	dir := t.TempDir()
+	bin := t.TempDir()
+	t.Setenv("PATH", bin+":"+os.Getenv("PATH"))
+	if err := os.WriteFile(filepath.Join(bin, "age"), []byte("#!/bin/sh\nfor last; do :; done\nprintf encrypted > \"$last\"\n"), 0700); err != nil {
+		t.Fatal(err)
+	}
+	store := NewStore(dir, []string{"age1test"}, nil)
+	cert := &IssuedCert{Hostname: "h1", Name: "service", CertPEM: []byte("cert"), ChainPEM: []byte("chain"), KeyPEM: []byte("key")}
+	chain := filepath.Join(dir, "hosts", "h1", "service.chain.crt")
+	if err := store.SaveHostCert(cert); err != nil {
+		t.Fatal(err)
+	}
+	if got, err := os.ReadFile(chain); err != nil || string(got) != "chain" {
+		t.Fatalf("expected saved chain: %q, %v", got, err)
+	}
+	cert.ChainPEM = nil
+	if err := store.SaveHostCert(cert); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := os.Stat(chain); !os.IsNotExist(err) {
+		t.Fatalf("expected old chain to be absent: %v", err)
+	}
+	if err := store.SaveHostCert(cert); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.MkdirAll(filepath.Join(chain, "child"), 0700); err != nil {
+		t.Fatal(err)
+	}
+	if err := store.SaveHostCert(cert); err == nil || !strings.Contains(err.Error(), "remove old certificate chain") {
+		t.Fatalf("expected chain removal error: %v", err)
+	}
+}
+
+func TestSaveHostCertFileErrors(t *testing.T) {
+	bin := t.TempDir()
+	t.Setenv("PATH", bin+":"+os.Getenv("PATH"))
+	for _, tc := range []struct {
+		name, ageScript, wantError string
+	}{
+		{"stage directory", "exit 1", "create host staging directory:"},
+		{"key permissions", "exit 0", "set host key permissions:"},
+		{"certificate write", `printf encrypted > "$last" && mkdir "${last%/*}/service.crt"`, "write staged host certificate:"},
+		{"chain write", `printf encrypted > "$last" && mkdir "${last%/*}/service.chain.crt"`, "write staged certificate chain:"},
+		{"publish", `printf encrypted > "$last"`, "publish host file service.key.age:"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			dir := t.TempDir()
+			hostDir := filepath.Join(dir, "hosts", "h1")
+			if err := os.MkdirAll(hostDir, 0700); err != nil {
+				t.Fatal(err)
+			}
+			wantFiles := 0
+			switch tc.name {
+			case "stage directory":
+				if os.Geteuid() == 0 {
+					t.Skip("root can write to the read-only host directory")
+				}
+				t.Cleanup(func() {
+					if err := os.Chmod(hostDir, 0700); err != nil {
+						t.Error(err)
+					}
+				})
+				if err := os.Chmod(hostDir, 0500); err != nil {
+					t.Fatal(err)
+				}
+			case "publish":
+				if err := os.Mkdir(filepath.Join(hostDir, "service.key.age"), 0700); err != nil {
+					t.Fatal(err)
+				}
+				wantFiles = 1
+			}
+			script := "#!/bin/sh\nfor last; do :; done\n" + tc.ageScript + "\n"
+			if err := os.WriteFile(filepath.Join(bin, "age"), []byte(script), 0700); err != nil {
+				t.Fatal(err)
+			}
+			store := NewStore(dir, []string{"age1test"}, nil)
+			cert := &IssuedCert{Hostname: "h1", Name: "service", CertPEM: []byte("cert"), ChainPEM: []byte("chain"), KeyPEM: []byte("key")}
+			if err := store.SaveHostCert(cert); err == nil || !strings.HasPrefix(err.Error(), tc.wantError) {
+				t.Fatalf("SaveHostCert error = %v, want prefix %q", err, tc.wantError)
+			}
+			files, err := os.ReadDir(hostDir)
+			if err != nil || len(files) != wantFiles {
+				t.Fatalf("host files = %v, %v, want %d entries", files, err, wantFiles)
+			}
+		})
+	}
+}
+
 type fileExecutor struct {
 	command string
 	input   []byte
