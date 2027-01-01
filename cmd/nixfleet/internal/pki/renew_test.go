@@ -181,6 +181,13 @@ func TestRenewCertRefusesBadIntermediate(t *testing.T) {
 			}
 			if tc.name == "expiry" {
 				cfg.Validity = time.Hour
+				old, err := ca.IssueCert(&CertRequest{Hostname: "h1"})
+				if err != nil {
+					t.Fatal(err)
+				}
+				if err := d.store.SaveHostCert(old); err != nil {
+					t.Fatal(err)
+				}
 			}
 			ica, err := parent.InitIntermediateCA(cfg)
 			if err != nil {
@@ -229,6 +236,9 @@ func TestRenewCertRefusesBadIntermediate(t *testing.T) {
 				})
 			}
 			_, err = d.RenewCert(t.Context(), "h1", []string{"a.example.com"}, 48*time.Hour)
+			if tc.name == "expiry" {
+				err = errors.Unwrap(err)
+			}
 			if err == nil || !strings.Contains(err.Error(), tc.want) {
 				t.Fatalf("want %q, got %v", tc.want, err)
 			}
