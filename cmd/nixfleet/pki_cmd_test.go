@@ -190,8 +190,145 @@ func TestPKIFlagsWinOverConfig(t *testing.T) {
 	}
 }
 
-// pkiDir makes a CA in a new directory. A fake age copies the data, so the
-// test does not need the real program.
+func TestPKIRenewUnreadableCert(t *testing.T) {
+	badDER := "-----BEGIN CERTIFICATE-----\neA==\n-----END CERTIFICATE-----\n"
+	for _, tc := range []struct {
+		name  string
+		files map[string]string
+		bad   bool
+	}{
+		{"garbage", map[string]string{"host.crt": "x", "host.key.age": "x"}, true},
+		{"empty certificate", map[string]string{"host.crt": ""}, true},
+		{"bad DER", map[string]string{"host.crt": badDER}, true},
+		{"garbage and named", map[string]string{"host.crt": "x", "web.crt": "x"}, true},
+		{"key only", map[string]string{"host.key.age": "x"}, true},
+		{"key and named", map[string]string{"host.key.age": "x", "web.crt": "x"}, true},
+		{"revoked", nil, false},
+		{"named only", map[string]string{"web.crt": "x", "web.key.age": "x"}, false},
+		{"old chain only", map[string]string{"host.chain.crt": "x"}, false},
+	} {
+		for _, days := range []string{"30", "400"} {
+			t.Run(tc.name+" days "+days, func(t *testing.T) {
+				dir := pkiDir(t)
+				if out, err := runCLI(t, "pki", "issue", "h2", "--pki-dir", dir, "--recipient", "age1x"); err != nil {
+					t.Fatalf("%v\n%s", err, out)
+				}
+				const hostname = `h1 "extra"`
+				h1 := filepath.Join(dir, "hosts", hostname)
+				if err := os.Mkdir(h1, 0700); err != nil {
+					t.Fatal(err)
+				}
+				for name, data := range tc.files {
+					if err := os.WriteFile(filepath.Join(h1, name), []byte(data), 0600); err != nil {
+						t.Fatal(err)
+					}
+				}
+				before := fileTree(t, h1)
+				args := []string{"pki", "renew", "--days", days, "--pki-dir", dir}
+				if pkiRenewCmd().Flags().Lookup("recipient") != nil {
+					args = append(args, "--recipient", "age1x")
+				}
+
+				out, err := runCLI(t, args...)
+
+				if tc.bad {
+					if err == nil || !strings.Contains(err.Error(), `"h1 \"extra\"": `) || strings.Contains(err.Error(), hostname) {
+						t.Errorf("error = %q, want only the quoted host name", err)
+					}
+				} else if err != nil {
+					t.Errorf("error = %v, want nil", err)
+				}
+				due := days == "400"
+				if got := strings.Contains("\n"+out, "\nh2: "); got != due {
+					t.Errorf("h2 renewal = %v, want %v:\n%s", got, due, out)
+				}
+				if got, want := strings.Contains(out, "No certificates need renewal"), !due && !tc.bad; got != want {
+					t.Errorf("no-renewal line = %v, want %v:\n%s", got, want, out)
+				}
+				if !maps.Equal(before, fileTree(t, h1)) {
+					t.Error("the files of h1 changed")
+				}
+			})
+		}
+	}
+}
+
+func TestPKIRenewUnreadableCertDanglingLinks(t *testing.T) {
+	for _, tc := range []struct {
+		name  string
+		links []string
+	}{
+		{"certificate", []string{"host.crt"}},
+		{"key", []string{"host.key.age"}},
+		{"both", []string{"host.crt", "host.key.age"}},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			dir := pkiDir(t)
+			hostDir := filepath.Join(dir, "hosts", "h1")
+			if err := os.MkdirAll(hostDir, 0700); err != nil {
+				t.Fatal(err)
+			}
+			for _, link := range tc.links {
+				if err := os.Symlink("absent", filepath.Join(hostDir, link)); err != nil {
+					t.Fatal(err)
+				}
+			}
+			args := []string{"pki", "renew", "--pki-dir", dir}
+			if pkiRenewCmd().Flags().Lookup("recipient") != nil {
+				args = append(args, "--recipient", "age1x")
+			}
+			out, err := runCLI(t, args...)
+			if err == nil || !strings.Contains(err.Error(), `"h1": `) {
+				t.Errorf("error = %v, want unreadable h1; output = %q", err, out)
+			}
+		})
+	}
+}
+
+func TestPKIRenewUnreadableCertMultipleHosts(t *testing.T) {
+	dir := pkiDir(t)
+	for _, host := range []string{"h1", "h3"} {
+		hostDir := filepath.Join(dir, "hosts", host)
+		if err := os.MkdirAll(hostDir, 0700); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.WriteFile(filepath.Join(hostDir, "host.crt"), []byte("x"), 0600); err != nil {
+			t.Fatal(err)
+		}
+	}
+	args := []string{"pki", "renew", "--pki-dir", dir}
+	if pkiRenewCmd().Flags().Lookup("recipient") != nil {
+		args = append(args, "--recipient", "age1x")
+	}
+	_, err := runCLI(t, args...)
+	if err == nil || !strings.Contains(err.Error(), `"h1": `) || !strings.Contains(err.Error(), `"h3": `) {
+		t.Fatalf("error = %q, want both quoted host names", err)
+	}
+	if !strings.HasPrefix(err.Error(), "cannot read the certificate of 2 host(s):\n") {
+		t.Fatalf("error = %q, want a count of two unreadable hosts", err)
+	}
+}
+
+// A failed renewal must not hide an unreadable certificate, or the reverse.
+func TestPKIRenewUnreadableCertAndFailedRenewal(t *testing.T) {
+	dir := pkiDir(t)
+	if out, err := runCLI(t, "pki", "issue", "h2", "--pki-dir", dir, "--recipient", "age1x"); err != nil {
+		t.Fatalf("%v\n%s", err, out)
+	}
+	hostDir := filepath.Join(dir, "hosts", "h1")
+	if err := os.MkdirAll(hostDir, 0700); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(hostDir, "host.crt"), []byte("x"), 0600); err != nil {
+		t.Fatal(err)
+	}
+	t.Setenv("AGE_TEST_FAIL", filepath.Join(t.TempDir(), "failed"))
+	_, err := runCLI(t, "pki", "renew", "--days", "400", "--pki-dir", dir, "--recipient", "age1x")
+	if err == nil || !strings.Contains(err.Error(), "renewal failed for 1 host(s)") || !strings.Contains(err.Error(), `"h1": `) {
+		t.Fatalf("error = %v, want the failed renewal and unreadable h1", err)
+	}
+}
+
 func TestPKIInstallTimerPathPolicy(t *testing.T) {
 	t.Cleanup(func() { rootCmd() })
 	cwd := t.TempDir()
@@ -388,6 +525,8 @@ func TestPKIStatusSANs(t *testing.T) {
 	}
 }
 
+// pkiDir makes a CA in a new directory. A fake age copies the data, so the
+// test does not need the real program.
 func pkiDir(t *testing.T) string {
 	t.Helper()
 	// rootCmd() resets the global flags that a run leaves set.
