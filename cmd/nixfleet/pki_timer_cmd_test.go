@@ -30,7 +30,7 @@ func TestPKITimerRefusesUnsafeInput(t *testing.T) {
 	}
 	refuse := func(flag, value string, args ...string) {
 		t.Helper()
-		out, err := runCLI(t, append(append([]string{"pki"}, args...), flag+"="+value)...)
+		out, err := runCLI(t, append(append([]string{"pki"}, args...), "--recipient", "age1x", flag+"="+value)...)
 		if err == nil || !strings.Contains(err.Error(), "unsupported "+flag) || strings.Contains(out, "=== DRY RUN") || strings.Contains(out, "[Timer]") {
 			t.Errorf("%v %s=%q: want refusal and no output, got %v, %q", args, flag, value, err, out)
 		}
@@ -57,12 +57,12 @@ func TestPKITimerRefusesUnsafeInput(t *testing.T) {
 		refuse("--schedule", "daily\nUnit=evil.service", "install-timer")
 	}
 
-	out, err := runCLI(t, "pki", "install-timer", "--dry-run")
+	out, err := runCLI(t, "pki", "install-timer", "--dry-run", "--recipient", "age1x")
 	if err != nil || !strings.Contains(out, "\nOnCalendar=daily\n") ||
 		!strings.Contains(out, "=== /etc/systemd/system/nixfleet-pki-renew.service ===") || !strings.Contains(out, "=== /etc/systemd/system/nixfleet-pki-renew.timer ===") {
 		t.Errorf("defaults: %v, %q", err, out)
 	}
-	out, err = runCLI(t, "pki", "install-timer", "--dry-run", "--unit-name", "custom-name", "--schedule", "Mon *-*-* 02:00:00")
+	out, err = runCLI(t, "pki", "install-timer", "--dry-run", "--recipient", "age1x", "--unit-name", "custom-name", "--schedule", "Mon *-*-* 02:00:00")
 	if err != nil || !strings.Contains(out, "\nOnCalendar=Mon *-*-* 02:00:00\n") || !strings.Contains(out, "enable --now custom-name.timer") {
 		t.Errorf("custom: %v, %q", err, out)
 	}
