@@ -408,8 +408,10 @@ in
           let
             invalid = filter (name: !unitNameType.check name) (attrNames units);
           in
-          if invalid == [ ] then units
-          else throw "nixfleet.systemd.units: Invalid unit names ${builtins.toJSON invalid}";
+          if invalid == [ ] then
+            units
+          else
+            throw "nixfleet.systemd.units: Invalid unit names ${builtins.toJSON invalid}";
         description = "Systemd unit files to manage. Each name must match ${unitNamePattern}.";
       };
     };

@@ -83,7 +83,18 @@ in
     probes = mkOption {
       type = types.attrsOf probeType;
       default = { };
-      description = "Endpoints to watch, keyed by a short name used for state files and logs.";
+      apply =
+        probes:
+        let
+          invalid = lib.filter (name: builtins.match "[A-Za-z0-9_][A-Za-z0-9_.-]*" name == null) (
+            builtins.attrNames probes
+          );
+        in
+        if invalid == [ ] then
+          probes
+        else
+          throw "nixfleet.modules.modelWatchdog.probes: Invalid probe names ${builtins.toJSON invalid}";
+      description = "Endpoints to watch. Each probe name must match [A-Za-z0-9_][A-Za-z0-9_.-]*.";
     };
   };
 
