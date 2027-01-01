@@ -271,6 +271,10 @@ let
 
 in
 {
+  kubevirt-llm-unit-fields = import ./kubevirt-llm-unit-fields.nix {
+    inherit lib pkgs mkCheck ubuntuConfig;
+  };
+
   llm-inference-rocm-probe =
     let
       fakeLlama = pkgs.writeShellScript "fake-llama-server" ''
@@ -398,6 +402,10 @@ in
   };
 
   pull-unit-fields = import ./pull-unit-fields.nix {
+    inherit lib mkCheck ubuntuConfig;
+  };
+
+  sysctl-drop-in-name = import ./sysctl-drop-in-name.nix {
     inherit lib mkCheck ubuntuConfig;
   };
 

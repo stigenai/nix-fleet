@@ -678,7 +678,7 @@ func TestPKIDeploySendsChain(t *testing.T) {
 			uploads = append(uploads, data)
 			mu.Unlock()
 		}
-	})
+	}, nil)
 	t.Setenv("PATH", path)
 	dir := pkiDir(t)
 	config := pkiConfig(t, "")

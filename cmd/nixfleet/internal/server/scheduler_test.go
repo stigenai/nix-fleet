@@ -41,6 +41,23 @@ func TestCheckHostUpdatesDispatch(t *testing.T) {
 		}
 	})
 
+	t.Run("a failed state save keeps the counts", func(t *testing.T) {
+		client := ssh.NewMockClient()
+		client.RegisterCommandOutput("sudo apt-get update", "", 0)
+		client.RegisterCommandOutput("apt list --upgradable", "openssl/noble-security 3.0.13-1 amd64 [upgradable from: 3.0.13-0]\nnginx/noble-updates 1.24.0-2 amd64 [upgradable from: 1.24.0-1]\n", 0)
+		client.RegisterCommandOutput("sudo if [ -e /var/lib/nixfleet/state.json ]", `{"state_version":1,"base":"ubuntu"}`, 0)
+		client.RegisterCommandOutput("sudo (", "", 1)
+
+		host := &inventory.Host{Name: "web1", Base: inventory.BaseUbuntu, Addr: "10.0.0.1"}
+		pending, security, err := sched.checkHostUpdates(ctx, host, client)
+		if err != nil || pending != 2 || security != 1 {
+			t.Fatalf("got (%d, %d, %v), want (2, 1, nil)", pending, security, err)
+		}
+		if !client.CommandExecuted("NIXFLEET_STATE") {
+			t.Fatalf("expected a state write, got %v", client.ExecLog)
+		}
+	})
+
 	t.Run("kairos runs kairos-agent state and never apt-get", func(t *testing.T) {
 		const img1 = "ghcr.io/stigenai/k0s-kairos/base:v4.9.3@sha256:1111111111111111111111111111111111111111111111111111111111111111"
 		const img2 = "ghcr.io/stigenai/k0s-kairos/base:v4.9.4@sha256:2222222222222222222222222222222222222222222222222222222222222222"

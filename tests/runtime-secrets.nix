@@ -98,13 +98,14 @@ let
       };
     };
     "runtime webhook signs with the file, without an argv key" =
-      lib.hasInfix "webhook-signature --secret-file /run/private/webhook" pullScript
+      lib.hasInfix ''webhook-signature --secret-file /run/private/webhook) || { log "WARNING: webhook signer failed, notification not sent"; return 0; }'' pullScript
       && !(lib.hasInfix "WEBHOOK_SECRET=" pullScript)
       && !(lib.hasInfix "webhook_signature" pullScript)
       && !(lib.hasInfix "-hmac" pullScript);
     "inline webhook signs without an argv key" =
       lib.hasInfix (builtins.readFile ../cmd/nixfleet/internal/pullmode/webhook-sign.sh) inlinePullScript
-      && lib.hasInfix "| webhook_signature)" inlinePullScript
+      && lib.hasInfix ''signature=$(echo -n "$payload" | webhook_signature) || { log "WARNING: webhook signer failed, notification not sent"; return 0; }'' inlinePullScript
+      && !(lib.hasInfix "local signature=" inlinePullScript)
       && !(lib.hasInfix "-hmac" inlinePullScript);
 
     "runtime Dolt config is not a managed store file" = !(secure.files ? "/etc/dolt/server.yaml");

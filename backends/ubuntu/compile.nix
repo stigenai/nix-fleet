@@ -282,11 +282,12 @@ let
               if pullCfg.webhook.secretFile != null then
                 ''
                   local signature
-                  signature=$(printf '%s' "$payload" | nixfleet pull-mode webhook-signature --secret-file ${escapeShellArg pullCfg.webhook.secretFile}) || return 1
+                  signature=$(printf '%s' "$payload" | nixfleet pull-mode webhook-signature --secret-file ${escapeShellArg pullCfg.webhook.secretFile}) || { log "WARNING: webhook signer failed, notification not sent"; return 0; }
                 ''
               else
                 ''
-                  local signature=$(echo -n "$payload" | webhook_signature)
+                  local signature
+                  signature=$(echo -n "$payload" | webhook_signature) || { log "WARNING: webhook signer failed, notification not sent"; return 0; }
                 ''
             }
             curl -s -X POST --url "$WEBHOOK_URL" \

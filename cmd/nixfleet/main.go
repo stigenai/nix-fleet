@@ -837,9 +837,11 @@ func osUpdateCheckCmd() *cobra.Command {
 				if kd, ok := driver.(*osupdate.KairosDriver); ok {
 					if !dryRun {
 						stateMgr := state.NewManager()
-						if hs, rerr := stateMgr.ReadState(ctx, client); rerr == nil && hs != nil {
-							if kd.ReconcileHostState(ctx, client, hs) {
-								_ = stateMgr.WriteState(ctx, client, hs)
+						if hs, err := stateMgr.ReadState(ctx, client); err != nil {
+							printRemote("  Warning: %s: could not read host state: %v\n", host.Name, err)
+						} else if kd.ReconcileHostState(ctx, client, hs) {
+							if err := stateMgr.WriteState(ctx, client, hs); err != nil {
+								printRemote("  Warning: %s: could not save host state: %v\n", host.Name, err)
 							}
 						}
 					}
