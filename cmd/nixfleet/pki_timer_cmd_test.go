@@ -30,7 +30,10 @@ func TestPKITimerRefusesUnsafeInput(t *testing.T) {
 	}
 	refuse := func(flag, value string, args ...string) {
 		t.Helper()
-		out, err := runCLI(t, append(append([]string{"pki"}, args...), "--recipient", "age1x", flag+"="+value)...)
+		if args[0] == "install-timer" {
+			args = append(args, "--recipient", "age1x")
+		}
+		out, err := runCLI(t, append(append([]string{"pki"}, args...), flag+"="+value)...)
 		if err == nil || !strings.Contains(err.Error(), "unsupported "+flag) || strings.Contains(out, "=== DRY RUN") || strings.Contains(out, "[Timer]") {
 			t.Errorf("%v %s=%q: want refusal and no output, got %v, %q", args, flag, value, err, out)
 		}
