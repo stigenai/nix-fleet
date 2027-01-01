@@ -240,8 +240,8 @@ let
     # FOREGROUND=1 keeps start.sh on the rank 0 logs. Thus systemd sees a crash.
     Environment=FOREGROUND=1 PREPARE=0
     LimitMEMLOCK=infinity
-    ExecStart=${execArg "${recipe.dir}/start.sh"}
-    ExecStop=${execArg "${recipe.dir}/stop.sh"}
+    ExecStart=${quoted "${recipe.dir}/start.sh"}
+    ExecStop=${quoted "${recipe.dir}/stop.sh"}
     Restart=on-failure
     RestartSec=60
     TimeoutStopSec=120

@@ -319,8 +319,8 @@ in
           # from starting; `+` because the command would otherwise inherit User=
           # below and fail on "Interactive authentication required".
           ExecStartPre=-+/usr/bin/systemctl stop glm53-flash.service
-          ExecStart=${execArg startScript}
-          ExecStop=${execArg stopScript}
+          ExecStart=${quoted startScript}
+          ExecStop=${quoted stopScript}
           # The start script exits 3 for "the stack is already up" and says so
           # in as many words: "Supervisors: treat exit 3 as already-up (systemd
           # SuccessExitStatus=3)". That happens on every boot, because compose

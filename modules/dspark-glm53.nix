@@ -280,8 +280,8 @@ in
           # stock DGX OS image. /opt/hf-cli/venv/bin/hf is one of the paths
           # resolve_hf_bin() already searches, so this is belt and braces.
           Environment=HF_BIN=/opt/hf-cli/venv/bin/hf
-          ExecStart=${execArg startScript}
-          ExecStop=${execArg stopScript}
+          ExecStart=${quoted startScript}
+          ExecStop=${quoted stopScript}
           # Cold start has to rsync 164 GiB to the worker over the CX7 link and
           # then load a 320B MoE on both ranks. The recipe's own health poll
           # allows 3600s for the load alone.
