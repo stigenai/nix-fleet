@@ -1070,6 +1070,32 @@ func (s *Server) runApplyJob(ctx context.Context, job *Job, host *inventory.Host
 	}, "")
 }
 
+// saveState writes hostState to the host. It logs a failure after what, and
+// returns the failure text for the reply. It returns "" on success.
+func (s *Server) saveState(ctx context.Context, client state.Execer, what string, hostState *state.HostState) string {
+	if err := s.stateMgr.WriteState(ctx, client, hostState); err != nil {
+		return logStateError(what, "failed to save state: "+err.Error())
+	}
+	return ""
+}
+
+// updateState reads the host state, applies change and saves it. It reports a
+// failure as saveState does.
+func (s *Server) updateState(ctx context.Context, client state.Execer, what string, change func(*state.HostState)) string {
+	hostState, err := s.stateMgr.ReadState(ctx, client)
+	if err != nil {
+		return logStateError(what, "failed to read state: "+err.Error())
+	}
+	change(hostState)
+	return s.saveState(ctx, client, what, hostState)
+}
+
+func logStateError(what, text string) string {
+	text = ssh.CleanText(text)
+	log.Printf("%s - %s", what, text)
+	return text
+}
+
 func (s *Server) runDriftCheckJob(ctx context.Context, job *Job, hosts []*inventory.Host) {
 	s.updateJob(job, "running", nil, "")
 
@@ -1087,7 +1113,14 @@ func (s *Server) runDriftCheckJob(ctx context.Context, job *Job, hosts []*invent
 		}
 
 		hostState, err := s.stateMgr.ReadState(ctx, client)
-		if err != nil || len(hostState.ManagedFiles) == 0 {
+		if err != nil {
+			results = append(results, map[string]any{
+				"host":  host.Name,
+				"error": logStateError("API: drift check "+host.Name, "failed to read state: "+err.Error()),
+			})
+			continue
+		}
+		if len(hostState.ManagedFiles) == 0 {
 			results = append(results, map[string]any{
 				"host":   host.Name,
 				"status": "no managed files",
@@ -1117,13 +1150,15 @@ func (s *Server) runDriftCheckJob(ctx context.Context, job *Job, hosts []*invent
 		hostState.DriftDetected = driftCount > 0
 		hostState.DriftFiles = driftFiles
 		hostState.LastDriftCheck = time.Now()
-		s.stateMgr.WriteState(ctx, client, hostState)
-
-		results = append(results, map[string]any{
+		result := map[string]any{
 			"host":        host.Name,
 			"drift_count": driftCount,
 			"drift_files": driftFiles,
-		})
+		}
+		if stateErr := s.saveState(ctx, client, "API: drift check "+host.Name, hostState); stateErr != "" {
+			result["state_error"] = stateErr
+		}
+		results = append(results, result)
 
 		totalDrift += driftCount
 	}
@@ -1344,14 +1379,12 @@ func (s *Server) handleGetAptUpdates(w http.ResponseWriter, r *http.Request) {
 	}
 
 	// Update state with pending updates info
-	hostState, _ := s.stateMgr.ReadState(ctx, client)
-	if hostState != nil {
+	status.StateError = s.updateState(ctx, client, "API: update check "+host.Name, func(hostState *state.HostState) {
 		hostState.PendingUpdates = status.PendingUpdates
 		hostState.SecurityUpdates = status.SecurityUpdates
 		hostState.LastUpdateCheck = status.LastCheck
 		hostState.RebootRequired = status.RebootRequired
-		s.stateMgr.WriteState(ctx, client, hostState)
-	}
+	})
 
 	s.jsonResponse(w, status, http.StatusOK)
 }
@@ -1424,7 +1457,7 @@ func (s *Server) handleAptUpgrade(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
-	result, err := s.upgradeApt(ctx, client, securityOnly)
+	result, err := s.upgradeApt(ctx, client, host.Name, securityOnly)
 	if err != nil {
 		s.jsonError(w, "upgrade failed: "+err.Error(), http.StatusInternalServerError)
 		return
@@ -1432,17 +1465,15 @@ func (s *Server) handleAptUpgrade(w http.ResponseWriter, r *http.Request) {
 	s.jsonResponse(w, result, http.StatusOK)
 }
 
-func (s *Server) upgradeApt(ctx context.Context, client state.Execer, securityOnly bool) (*apt.UpgradeResult, error) {
+func (s *Server) upgradeApt(ctx context.Context, client state.Execer, hostName string, securityOnly bool) (*apt.UpgradeResult, error) {
 	result, err := s.aptMgr.Upgrade(ctx, client, securityOnly)
 	if err != nil || !result.Success {
 		return result, err
 	}
 	// Update state
-	hostState, _ := s.stateMgr.ReadState(ctx, client)
-	if hostState != nil {
+	result.StateError = s.updateState(ctx, client, "API: apt upgrade "+hostName, func(hostState *state.HostState) {
 		hostState.LastOSUpdate = result.EndTime
-		s.stateMgr.WriteState(ctx, client, hostState)
-	}
+	})
 	return result, nil
 }
 
@@ -1658,11 +1689,12 @@ func (s *Server) handleGetOSInfo(w http.ResponseWriter, r *http.Request) {
 	}
 
 	// Update state with OS info
-	hostState, _ := s.stateMgr.ReadState(ctx, client)
-	if hostState != nil {
+	stateErr := s.updateState(ctx, client, "API: OS info "+host.Name, func(hostState *state.HostState) {
 		hostState.OSInfo = osInfo
-		s.stateMgr.WriteState(ctx, client, hostState)
-	}
+	})
 
-	s.jsonResponse(w, osInfo, http.StatusOK)
+	s.jsonResponse(w, struct {
+		*state.OSInfo
+		StateError string `json:"state_error,omitempty"`
+	}{osInfo, stateErr}, http.StatusOK)
 }

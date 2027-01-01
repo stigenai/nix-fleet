@@ -167,6 +167,10 @@ POST /api/pull-mode/{name}/trigger    # Trigger an immediate pull
 GET  /ui/                             # Embedded web UI
 ```
 
+The apt/updates, apt/upgrade and os-info replies, and each host entry of a
+drift-check job, have a `state_error` field when the server cannot save the host
+state. The operation itself succeeded.
+
 There is no `/api/hosts/{name}/deploy` — applying to one host is
 `POST /api/hosts/{name}/apply`.
 
