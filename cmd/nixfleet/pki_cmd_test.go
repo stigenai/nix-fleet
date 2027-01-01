@@ -591,8 +591,14 @@ func TestPKIRenewOldChain(t *testing.T) {
 func TestPKIDeploySendsChain(t *testing.T) {
 	var mu sync.Mutex
 	var uploads [][]byte
+	var caUploads [][]byte
 	path := os.Getenv("PATH")
 	inventory, _ := fakeHostWithInput(t, func(command string, data []byte) {
+		if strings.Contains(command, "/etc/nixfleet/pki/ca.crt") {
+			mu.Lock()
+			caUploads = append(caUploads, data)
+			mu.Unlock()
+		}
 		if strings.Contains(command, "/etc/nixfleet/pki/host.crt") {
 			mu.Lock()
 			uploads = append(uploads, data)
@@ -611,6 +617,20 @@ func TestPKIDeploySendsChain(t *testing.T) {
 		}
 	}
 	hostDir := filepath.Join(dir, "hosts", "h1")
+	caPath := filepath.Join(dir, "ca", "root.crt")
+	caPEM, err := os.ReadFile(caPath)
+	if err != nil {
+		t.Fatal(err)
+	}
+	caKey, err := os.ReadFile(filepath.Join(dir, "ca", "root.key.age"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	block, _ := pem.Decode(caPEM)
+	block.Headers = map[string]string{"X-Test": "omit this header"}
+	if err := os.WriteFile(caPath, append(pem.EncodeToMemory(block), caKey...), 0600); err != nil {
+		t.Fatal(err)
+	}
 	chainPath := filepath.Join(hostDir, "host.chain.crt")
 	want, err := os.ReadFile(chainPath)
 	if err != nil {
@@ -643,6 +663,14 @@ func TestPKIDeploySendsChain(t *testing.T) {
 	}
 	mu.Lock()
 	defer mu.Unlock()
+	if len(caUploads) != 3 {
+		t.Fatalf("got %d ca.crt uploads, want three", len(caUploads))
+	}
+	for _, got := range caUploads {
+		if !bytes.Equal(got, caPEM) {
+			t.Fatal("ca.crt upload must contain only the CA certificate")
+		}
+	}
 	if len(uploads) != 2 {
 		t.Fatalf("got %d host.crt uploads, want two", len(uploads))
 	}

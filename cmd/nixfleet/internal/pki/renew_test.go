@@ -38,6 +38,11 @@ func (u certUploads) ExecSudoStdin(_ context.Context, command string, data []byt
 func TestDeploySendsChain(t *testing.T) {
 	d, ca := renewFixture(t)
 	d.config = DefaultDeployConfig()
+	block, _ := pem.Decode(ca.CertPEM)
+	block.Headers = map[string]string{"X-Test": "omit this header"}
+	if err := os.WriteFile(d.store.GetCACertPath(), append(pem.EncodeToMemory(block), ca.KeyPEM...), 0600); err != nil {
+		t.Fatal(err)
+	}
 	for _, name := range []string{"matching", "mixed", "missing", "stale", "wrong-label"} {
 		t.Run(name, func(t *testing.T) {
 			cert, err := ca.IssueCert(&CertRequest{Hostname: name})
@@ -85,6 +90,15 @@ func TestDeploySendsChain(t *testing.T) {
 			}
 			if !result.Success {
 				t.Fatal(result.Error)
+			}
+			var caUploaded bool
+			for command, data := range uploads {
+				if strings.Contains(command, "/ca.crt'") {
+					caUploaded = bytes.Equal(data, ca.CertPEM)
+				}
+			}
+			if !caUploaded {
+				t.Fatal("ca.crt upload must contain only the CA certificate")
 			}
 			for command, data := range uploads {
 				if strings.Contains(command, "/host.crt'") {
