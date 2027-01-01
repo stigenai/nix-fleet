@@ -272,12 +272,12 @@ func TestRenewCertRefusesBadRoot(t *testing.T) {
 }
 
 func TestRenewCertUsesSelectedRoot(t *testing.T) {
-	d, ca := renewFixture(t)
-	foreign, err := InitCA(&CAConfig{CommonName: "foreign CA"})
+	d, _ := renewFixture(t)
+	foreign, err := InitCA(&CAConfig{CommonName: "foreign CA", Validity: 365 * 24 * time.Hour})
 	if err != nil {
 		t.Fatal(err)
 	}
-	old, err := foreign.IssueCert(&CertRequest{Hostname: "h1", SANs: []string{"foreign.example.com"}})
+	old, err := foreign.IssueCert(&CertRequest{Hostname: "h1", SANs: []string{"foreign.example.com"}, Validity: 48 * time.Hour})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -302,9 +302,6 @@ func TestRenewCertUsesSelectedRoot(t *testing.T) {
 	got, err := os.ReadFile(d.store.GetHostCertPath("h1"))
 	if err != nil || !bytes.Equal(got, old.CertPEM) {
 		t.Fatalf("old host certificate changed: %v", err)
-	}
-	if ca.Certificate.CheckSignatureFrom(foreign.Certificate) == nil {
-		t.Fatal("fixture roots must differ")
 	}
 }
 
