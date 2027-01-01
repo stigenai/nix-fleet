@@ -11,6 +11,7 @@ import (
 	"maps"
 	"os"
 	"path/filepath"
+	"reflect"
 	"slices"
 	"strings"
 	"testing"
@@ -418,9 +419,45 @@ fi
 	return dir
 }
 
+func TestPKIIssueRefusesUnsignedIntermediate(t *testing.T) {
+	dir := pkiDir(t)
+	other := pkiDir(t)
+	if out, err := runCLI(t, "pki", "init-intermediate", "--recipient", "age1x", "--pki-dir", other); err != nil {
+		t.Fatalf("%v\n%s", err, out)
+	}
+	for _, name := range []string{"intermediate.crt", "intermediate.key.age"} {
+		data, err := os.ReadFile(filepath.Join(other, "ca", name))
+		if err != nil {
+			t.Fatal(err)
+		}
+		if err := os.WriteFile(filepath.Join(dir, "ca", name), data, 0600); err != nil {
+			t.Fatal(err)
+		}
+	}
+	before := fileTree(t, dir)
+	out, err := runCLI(t, "pki", "issue", "h1", "--config", pkiConfig(t, ""), "--pki-dir", dir)
+	if err == nil || !strings.Contains(err.Error(), "the root CA did not sign the intermediate CA") {
+		t.Fatalf("expected an issuer error, got %v\n%s", err, out)
+	}
+	if !reflect.DeepEqual(before, fileTree(t, dir)) {
+		t.Fatal("PKI files changed")
+	}
+}
+
 func TestPKIRenewOldChain(t *testing.T) {
+	testPKIRenewChain(t, false)
+}
+
+func TestPKIRenewOfflineRoot(t *testing.T) {
+	testPKIRenewChain(t, true)
+}
+
+func testPKIRenewChain(t *testing.T, offline bool) {
+	t.Helper()
 	dir := pkiDir(t)
 	config := pkiConfig(t, "")
+	host := filepath.Join(dir, "hosts", "h1")
+	var old []byte
 	for _, args := range [][]string{
 		{"init-intermediate", "--recipient", "age1x"},
 		{"issue", "h1", "--config", config},
@@ -430,14 +467,28 @@ func TestPKIRenewOldChain(t *testing.T) {
 			t.Fatalf("%v\n%s", err, out)
 		}
 		if args[0] == "issue" {
-			if _, err := os.Stat(filepath.Join(dir, "hosts", "h1", "host.chain.crt")); err != nil {
+			var err error
+			old, err = os.ReadFile(filepath.Join(host, "host.crt"))
+			if err != nil {
 				t.Fatal(err)
+			}
+			if offline {
+				if err := os.Remove(filepath.Join(dir, "ca", "root.key.age")); err != nil {
+					t.Fatal(err)
+				}
 			}
 		}
 	}
-	host := filepath.Join(dir, "hosts", "h1")
-	if _, err := os.Stat(filepath.Join(host, "host.chain.crt")); !os.IsNotExist(err) {
-		t.Errorf("expected old chain to be absent: %v", err)
+	leaf, err := os.ReadFile(filepath.Join(host, "host.crt"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	chain, err := os.ReadFile(filepath.Join(host, "host.chain.crt"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if bytes.Equal(leaf, old) || !bytes.HasPrefix(chain, leaf) {
+		t.Fatal("chain must start with the new certificate")
 	}
 	if _, err := tls.LoadX509KeyPair(filepath.Join(host, "host.crt"), filepath.Join(host, "host.key.age")); err != nil {
 		t.Fatal(err)

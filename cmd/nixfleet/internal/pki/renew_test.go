@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"context"
 	"crypto/rand"
+	"crypto/tls"
 	"crypto/x509"
 	"crypto/x509/pkix"
 	"encoding/pem"
@@ -13,6 +14,7 @@ import (
 	"math/big"
 	"os"
 	"path/filepath"
+	"reflect"
 	"slices"
 	"strings"
 	"testing"
@@ -126,6 +128,169 @@ func TestRenewCertLifetime(t *testing.T) {
 			}
 			if info.Serial == old.Serial || !slices.Equal(info.SANs, old.SANs) {
 				t.Errorf("serial = %s, SANs = %v, want a new certificate with %v", info.Serial, info.SANs, old.SANs)
+			}
+		})
+	}
+}
+
+func TestRenewCertRefusesBadIntermediate(t *testing.T) {
+	for _, tc := range []struct{ name, want string }{
+		{"cert", "loading intermediate CA"},
+		{"key", "loading intermediate CA"},
+		{"root", "the root CA did not sign the intermediate CA"},
+		{"mismatch", "doesn't match parent's PublicKey"},
+		{"expiry", "expires too soon"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			d, ca := renewFixture(t)
+			cfg := DefaultIntermediateCAConfig()
+			parent := ca
+			if tc.name == "root" {
+				var err error
+				parent, err = InitCA(&CAConfig{CommonName: ca.Certificate.Subject.CommonName, Validity: 10 * 365 * 24 * time.Hour})
+				if err != nil {
+					t.Fatal(err)
+				}
+			}
+			if tc.name == "expiry" {
+				cfg.Validity = time.Hour
+			}
+			ica, err := parent.InitIntermediateCA(cfg)
+			if err != nil {
+				t.Fatal(err)
+			}
+			switch tc.name {
+			case "cert":
+				ica.CertPEM = []byte("invalid")
+			case "key":
+				ica.KeyPEM = []byte("invalid")
+			case "mismatch":
+				ica.KeyPEM = ca.KeyPEM
+			}
+			if err := d.store.SaveIntermediateCA(ica); err != nil {
+				t.Fatal(err)
+			}
+			before := tree(t, d.store.baseDir)
+			_, err = d.RenewCert(t.Context(), "h1", []string{"a.example.com"}, 48*time.Hour)
+			if err == nil || !strings.Contains(err.Error(), tc.want) {
+				t.Fatalf("want %q, got %v", tc.want, err)
+			}
+			if !reflect.DeepEqual(before, tree(t, d.store.baseDir)) {
+				t.Fatal("PKI files changed")
+			}
+		})
+	}
+}
+
+func TestRenewCertRootOnly(t *testing.T) {
+	for _, name := range []string{"none", "cert-only"} {
+		t.Run(name, func(t *testing.T) {
+			d, ca := renewFixture(t)
+			if name == "cert-only" {
+				ica, err := ca.InitIntermediateCA(DefaultIntermediateCAConfig())
+				if err != nil {
+					t.Fatal(err)
+				}
+				if err := os.WriteFile(d.store.GetIntermediateCertPath(), ica.CertPEM, 0600); err != nil {
+					t.Fatal(err)
+				}
+			}
+			old, err := ca.IssueCert(&CertRequest{Hostname: "h1"})
+			if err != nil {
+				t.Fatal(err)
+			}
+			old.ChainPEM = old.CertPEM
+			if err := d.store.SaveHostCert(old); err != nil {
+				t.Fatal(err)
+			}
+			cert, err := d.RenewCert(t.Context(), "h1", nil, 0)
+			if err != nil {
+				t.Fatal(err)
+			}
+			if err := ca.Verify(cert.CertPEM); err != nil {
+				t.Fatal(err)
+			}
+			if _, err := os.Stat(filepath.Join(d.store.baseDir, "hosts", "h1", "host.chain.crt")); !os.IsNotExist(err) {
+				t.Fatalf("expected no chain file, got %v", err)
+			}
+		})
+	}
+}
+
+func TestRenewCertIntermediate(t *testing.T) {
+	const day = 24 * time.Hour
+	for _, name := range []string{"keep", "explicit", "root-signed", "untrusted"} {
+		t.Run(name, func(t *testing.T) {
+			d, ca := renewFixture(t)
+			ica, err := ca.InitIntermediateCA(DefaultIntermediateCAConfig())
+			if err != nil {
+				t.Fatal(err)
+			}
+			if err := d.store.SaveIntermediateCA(ica); err != nil {
+				t.Fatal(err)
+			}
+			var signer interface {
+				IssueCert(*CertRequest) (*IssuedCert, error)
+			} = ica
+			switch name {
+			case "root-signed":
+				signer = ca
+			case "untrusted":
+				other, err := InitCA(&CAConfig{CommonName: "test CA", Validity: 365 * day})
+				if err != nil {
+					t.Fatal(err)
+				}
+				signer = other
+			}
+			old, err := signer.IssueCert(&CertRequest{Hostname: "h1", SANs: []string{"old.example.com"}, Validity: 30 * day})
+			if err != nil {
+				t.Fatal(err)
+			}
+			if err := d.store.SaveHostCert(old); err != nil {
+				t.Fatal(err)
+			}
+			dir := filepath.Dir(filepath.Dir(d.store.GetCACertPath()))
+			if err := os.Remove(filepath.Join(dir, "ca", "root.key.age")); err != nil {
+				t.Fatal(err)
+			}
+			wantSANs, wantLife := old.SANs, 30*day
+			var sans []string
+			var validity time.Duration
+			if name == "explicit" {
+				sans, validity = []string{"new.example.com"}, 10*day
+				wantSANs, wantLife = []string{"h1", "new.example.com"}, validity
+			}
+			before := tree(t, dir)
+			_, err = d.RenewCert(t.Context(), "h1", sans, validity)
+			if name == "untrusted" {
+				if err == nil || !strings.Contains(err.Error(), "the fleet CA did not sign it") {
+					t.Fatalf("expected an untrusted certificate error, got %v", err)
+				}
+				if !reflect.DeepEqual(before, tree(t, dir)) {
+					t.Fatal("PKI files changed")
+				}
+				return
+			}
+			if err != nil {
+				t.Fatal(err)
+			}
+			cert, err := d.store.LoadHostCert(t.Context(), "h1")
+			if err != nil {
+				t.Fatal(err)
+			}
+			if err := ica.Verify(cert.CertPEM); err != nil {
+				t.Fatal(err)
+			}
+			wantChain := append(bytes.Clone(cert.CertPEM), ica.CertPEM...)
+			wantChain = append(wantChain, ca.CertPEM...)
+			if !bytes.Equal(cert.ChainPEM, wantChain) {
+				t.Fatal("chain differs from leaf, intermediate, and root")
+			}
+			if _, err := tls.X509KeyPair(cert.CertPEM, cert.KeyPEM); err != nil {
+				t.Fatal(err)
+			}
+			if cert.Serial == old.Serial || !slices.Equal(cert.SANs, wantSANs) || cert.NotAfter.Sub(cert.NotBefore) != wantLife {
+				t.Fatalf("unexpected renewal serial, SANs, or lifetime: %s %v %v", cert.Serial, cert.SANs, cert.NotAfter.Sub(cert.NotBefore))
 			}
 		})
 	}
