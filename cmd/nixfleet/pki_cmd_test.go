@@ -1137,7 +1137,7 @@ func TestPKIOutputQuotesDirectoryNames(t *testing.T) {
 				t.Cleanup(func() { log.SetOutput(writer) })
 				log.SetOutput(&warnings)
 				before := fileTree(t, dir)
-				out, err := runCLI(t, "pki", "renew", "--days", "400", "--pki-dir", dir)
+				out, err := runCLI(t, "pki", "renew", "--days", "400", "--pki-dir", dir, "--recipient", "age1x")
 				if err != nil || !strings.Contains(out, "No certificates need renewal") || strings.Contains(out+warnings.String(), raw) {
 					t.Errorf("renew = %q, %v, warning = %q", out, err, &warnings)
 				}
@@ -1148,7 +1148,7 @@ func TestPKIOutputQuotesDirectoryNames(t *testing.T) {
 					t.Error("PKI files changed")
 				}
 			case "renew_argument":
-				out, err := runCLI(t, "pki", "renew", "--force", "--pki-dir", dir, raw)
+				out, err := runCLI(t, "pki", "renew", "--force", "--pki-dir", dir, "--recipient", "age1x", raw)
 				if err == nil || !strings.Contains(err.Error(), "invalid host name \""+quoted+"\"") || strings.Contains(out+err.Error(), raw) {
 					t.Errorf("renew = %q, %v", out, err)
 				}
