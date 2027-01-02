@@ -10,6 +10,9 @@
 with lib;
 
 let
+  unitNamePattern = "[A-Za-z0-9_][A-Za-z0-9:_.@-]*[.](service|socket|timer|path|mount|automount|swap|target|slice)";
+  unitNameType = types.strMatching unitNamePattern;
+
   # File definition type
   fileType = types.submodule (
     { name, ... }:
@@ -46,9 +49,9 @@ let
         };
 
         restartUnits = mkOption {
-          type = types.listOf types.str;
+          type = types.listOf unitNameType;
           default = [ ];
-          description = "Systemd units to restart when this file changes";
+          description = "Systemd units to restart when this file changes. Each name must match ${unitNamePattern}.";
         };
       };
     }
@@ -209,9 +212,9 @@ let
         };
 
         restartUnits = mkOption {
-          type = types.listOf types.str;
+          type = types.listOf unitNameType;
           default = [ ];
-          description = "Systemd units to restart when this secret changes";
+          description = "Systemd units to restart when this secret changes. Each name must match ${unitNamePattern}.";
         };
       };
     }
@@ -400,7 +403,16 @@ in
       units = mkOption {
         type = types.attrsOf unitType;
         default = { };
-        description = "Systemd unit files to manage";
+        apply =
+          units:
+          let
+            invalid = filter (name: !unitNameType.check name) (attrNames units);
+          in
+          if invalid == [ ] then
+            units
+          else
+            throw "nixfleet.systemd.units: Invalid unit names ${builtins.toJSON invalid}";
+        description = "Systemd unit files to manage. Each name must match ${unitNamePattern}.";
       };
     };
 
