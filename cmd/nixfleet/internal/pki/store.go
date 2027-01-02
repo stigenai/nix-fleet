@@ -31,49 +31,50 @@ func NewStore(baseDir string, recipients, identities []string) *Store {
 	}
 }
 
-// CAExists checks if a CA has been initialized.
-// Returns true if:
-// 1. Both root.crt and root.key.age exist (full root CA), OR
-// 2. root.crt exists AND intermediate CA exists (root key offline, using intermediate for signing)
+// CAExists reports if a root CA exists: ca/root.crt or ca/root.key.age is
+// present. It fails closed: a dangling link or a stat error also counts.
 func (s *Store) CAExists() bool {
-	caCertPath := filepath.Join(s.baseDir, "ca", "root.crt")
-	caKeyPath := filepath.Join(s.baseDir, "ca", "root.key.age")
-
-	_, certErr := os.Stat(caCertPath)
-	_, keyErr := os.Stat(caKeyPath)
-
-	// Full root CA available
-	if certErr == nil && keyErr == nil {
-		return true
+	for _, name := range []string{"root.crt", "root.key.age"} {
+		if _, err := os.Lstat(filepath.Join(s.baseDir, "ca", name)); !os.IsNotExist(err) {
+			return true
+		}
 	}
-
-	// Root cert exists but key is offline - check if intermediate CA is available
-	if certErr == nil && s.IntermediateCAExists() {
-		return true
-	}
-
 	return false
 }
 
-// SaveCA saves the CA certificate and encrypted private key
+// SaveCA saves the CA certificate and encrypted private key. A failed
+// encryption changes no CA file.
 func (s *Store) SaveCA(ca *CA) error {
 	caDir := filepath.Join(s.baseDir, "ca")
 	if err := os.MkdirAll(caDir, 0755); err != nil {
 		return fmt.Errorf("creating CA directory: %w", err)
 	}
 
-	// Save certificate (public, not encrypted)
-	certPath := filepath.Join(caDir, "root.crt")
-	if err := os.WriteFile(certPath, ca.CertPEM, 0644); err != nil {
-		return fmt.Errorf("writing CA certificate: %w", err)
+	stage, err := os.MkdirTemp(caDir, ".pki-")
+	if err != nil {
+		return fmt.Errorf("create CA staging directory: %w", err)
 	}
+	defer func() { _ = os.RemoveAll(stage) }()
 
-	// Encrypt and save private key
-	keyPath := filepath.Join(caDir, "root.key.age")
+	keyPath := filepath.Join(stage, "root.key.age")
 	if err := s.encryptAndSave(ca.KeyPEM, keyPath); err != nil {
 		return fmt.Errorf("encrypting CA private key: %w", err)
 	}
+	if err := os.Chmod(keyPath, 0600); err != nil {
+		return fmt.Errorf("set CA key permissions: %w", err)
+	}
+	// The certificate is public, so it is not encrypted.
+	if err := os.WriteFile(filepath.Join(stage, "root.crt"), ca.CertPEM, 0644); err != nil {
+		return fmt.Errorf("writing CA certificate: %w", err)
+	}
 
+	// ponytail: Each rename is atomic. Use a generation directory for a group commit.
+	// The certificate goes first, so a failed publish keeps the old key.
+	for _, name := range []string{"root.crt", "root.key.age"} {
+		if err := os.Rename(filepath.Join(stage, name), filepath.Join(caDir, name)); err != nil {
+			return fmt.Errorf("publish CA file %s: %w", name, err)
+		}
+	}
 	return nil
 }
 
