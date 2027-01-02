@@ -206,6 +206,17 @@ This approach keeps the CA private key outside of Kubernetes.
 
 Run the webhook server on a trusted host (not in Kubernetes).
 
+The webhook uses the same issuer as `pki issue`:
+
+| Files in `secrets/pki/ca` | Signer | Response (PEM) |
+|---------------------------|--------|----------------|
+| `intermediate.crt` and `intermediate.key.age` | Intermediate CA. The root key can be offline. | Leaf, then intermediate. |
+| No intermediate file | Root CA | Leaf only. |
+
+If only one intermediate file exists, or the intermediate CA does not load, the
+server does not start. It does not use the root CA instead. The clients must
+accept a certificate chain and trust the root certificate.
+
 The webhook signs with the Fleet CA, so it refuses to start until you tell it
 which names it may sign for, and it refuses to listen off loopback until
 callers are authenticated:
