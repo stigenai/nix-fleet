@@ -53,11 +53,18 @@
 {
   config,
   lib,
+  pkgs,
   ...
 }:
 
 let
   cfg = config.nixfleet.modules.hyperscale;
+  # ponytail: Use lib/systemd-escape.nix when it is on main.
+  inherit (import "${pkgs.path}/nixos/lib/utils.nix" { inherit lib config pkgs; }) escapeSystemdExecArg;
+  # Keep plain paths bare to prevent an unnecessary pool unit restart.
+  execArg =
+    v: if builtins.match "[A-Za-z0-9,._+:@/-]+" v != null then v else escapeSystemdExecArg v;
+  disks = lib.types.listOf (lib.types.listOf (lib.types.strMatching "[^[:cntrl:]]*"));
   arcBytes = toString (cfg.arcMaxGiB * 1024 * 1024 * 1024);
 
   hasLinstor = cfg.linstorMirrors != [ ];
@@ -76,12 +83,12 @@ let
   podsExt4 = hasScratch && cfg.podsExt4GiB > 0;
   linstorDisks = lib.concatLists cfg.linstorMirrors;
   mapped = d: if cfg.linstorEncrypted then "/dev/mapper/linstor-${baseNameOf d}" else d;
-  linstorSpec = lib.escapeShellArgs (
-    lib.concatMap (m: [ "mirror" ] ++ map mapped m) cfg.linstorMirrors
+  linstorSpec = lib.concatStringsSep " " (
+    lib.concatMap (m: [ "mirror" ] ++ map (d: execArg (mapped d)) m) cfg.linstorMirrors
   );
   # A list of one disk is a vdev without a mirror.
-  scratchSpec = lib.escapeShellArgs (
-    lib.concatMap (m: lib.optional (lib.length m > 1) "mirror" ++ m) cfg.scratchMirrors
+  scratchSpec = lib.concatStringsSep " " (
+    lib.concatMap (m: lib.optional (lib.length m > 1) "mirror" ++ map execArg m) cfg.scratchMirrors
   );
 
   execStarts = lib.concatStringsSep "\n" (
@@ -124,7 +131,7 @@ let
     # Last, so that a failure here does not keep the scratch pool away.
     ++ lib.optional (
       hasLinstor && cfg.linstorEncrypted
-    ) "ExecStart=${luksScript} ${lib.escapeShellArgs linstorDisks}"
+    ) "ExecStart=${luksScript} ${lib.concatMapStringsSep " " execArg linstorDisks}"
     ++ lib.optional hasLinstor "ExecStart=${script} linstor none ${linstorSpec}"
   );
 
@@ -138,7 +145,7 @@ in
     enable = lib.mkEnableOption "hyperscale node prerequisites (LINSTOR/DRBD on ZFS storage)";
 
     linstorMirrors = lib.mkOption {
-      type = lib.types.listOf (lib.types.listOf lib.types.str);
+      type = disks;
       default = [ ];
       example = [
         [
@@ -167,7 +174,7 @@ in
     };
 
     scratchMirrors = lib.mkOption {
-      type = lib.types.listOf (lib.types.listOf lib.types.str);
+      type = disks;
       default = [ ];
       example = [
         [
