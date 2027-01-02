@@ -72,6 +72,24 @@ mkCheck "hyperscale-unit-fields" (
   // rows "scratchMirrors" false invalid
   // rows "linstorMirrors" true valid
   // rows "linstorMirrors" false invalid
+  // lib.listToAttrs (
+    map
+      (disk: {
+        name = "bare disk ${disk}";
+        value = hasLine { scratchMirrors = mirror disk; } "${scratch} mirror ${disk} /dev/b";
+      })
+      [
+        "/"
+        "/dev/B"
+        "/dev/a,"
+        "/dev/a."
+        "/dev/a_"
+        "/dev/a+"
+        "/dev/a:"
+        "/dev/a@"
+        "/dev/a-"
+      ]
+  )
   // {
     "scratch literal" = hasLine {
       scratchMirrors = mirror hostile;
