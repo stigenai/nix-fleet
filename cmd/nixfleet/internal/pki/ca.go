@@ -323,11 +323,16 @@ type IssuedCert struct {
 
 // DeployPEM returns only valid certificate blocks from the leaf or matching chain.
 func (c *IssuedCert) DeployPEM() []byte {
-	bundle := c.CertPEM
+	leaf := certificatePEM(c.CertPEM)
 	if bytes.HasPrefix(c.ChainPEM, c.CertPEM) {
-		bundle = c.ChainPEM
+		_, rest := pem.Decode(leaf)
+		first := leaf[:len(leaf)-len(rest)]
+		chain := certificatePEM(c.ChainPEM)
+		if len(first) != 0 && bytes.HasPrefix(chain, first) {
+			return chain
+		}
 	}
-	return certificatePEM(bundle)
+	return leaf
 }
 
 func certificatePEM(bundle []byte) []byte {
