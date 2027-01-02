@@ -16,7 +16,7 @@ assert lib.assertMsg (lib.versionAtLeast go.version "1.26.10")
 
 buildGoModule rec {
   pname = "nixfleet";
-  version = "0.2.0";
+  version = "0.2.1";
 
   src = ../../cmd/nixfleet;
 
