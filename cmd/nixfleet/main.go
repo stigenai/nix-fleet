@@ -226,10 +226,17 @@ Compares desired configuration against current deployed state to show:
 				size, _ := evaluator.GetClosureSize(ctx, closure.StorePath)
 
 				// Try to get current state from host
-				var hostState *state.HostState
 				client, err := pool.GetWithUser(ctx, host.Addr, host.SSHPort, host.SSHUser)
-				if err == nil {
-					hostState, _ = stateMgr.ReadState(ctx, client)
+				if err != nil {
+					printRemote("  ERROR: %s: %v\n\n", host.Name, err)
+					failed++
+					continue
+				}
+				hostState, err := stateMgr.ReadState(ctx, client)
+				if err != nil {
+					printRemote("  ERROR: %s: %v\n\n", host.Name, err)
+					failed++
+					continue
 				}
 
 				// Compare with current state
@@ -616,7 +623,7 @@ Use --all to show extended status including update counts and drift.`,
 				}
 
 				// Read state for extended info
-				hostState, _ := stateMgr.ReadState(ctx, client)
+				hostState, stateErr := stateMgr.ReadState(ctx, client)
 				if host.Base == inventory.BaseKairos && hostState != nil {
 					(&osupdate.KairosDriver{}).ReconcileHostState(ctx, client, hostState)
 				}
@@ -657,6 +664,11 @@ Use --all to show extended status including update counts and drift.`,
 					}
 
 					printRemote("%-20s %-8s %-15s %-10s %s\n", host.Name, host.Base, host.Addr, rebootStr, current)
+				}
+
+				if stateErr != nil {
+					printRemote("  %s: %v\n", host.Name, stateErr)
+					failed++
 				}
 
 				// Verbose output
