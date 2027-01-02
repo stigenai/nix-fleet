@@ -16,12 +16,13 @@
 }:
 let
   cfg = config.nixfleet.k0sBackup;
+  inherit (import ../lib/systemd-escape.nix { inherit config lib pkgs; }) quoted;
 in
 {
   options.nixfleet.k0sBackup = {
     enable = lib.mkEnableOption "a scheduled, encrypted k0s backup to an NFS export";
     nfs = lib.mkOption {
-      type = lib.types.str;
+      type = lib.types.strMatching "[^[:cntrl:]]*";
       example = "192.0.2.10:/volume1/backup";
       description = "NFS export for the backups. It is mounted only during a backup.";
     };
@@ -30,7 +31,7 @@ in
       description = "age public keys that can decrypt the backups.";
     };
     onCalendar = lib.mkOption {
-      type = lib.types.str;
+      type = lib.types.strMatching "[^[:cntrl:]]*";
       default = "*-*-* 02:00:00 UTC";
       description = "systemd calendar expression for the backup.";
     };
@@ -63,7 +64,7 @@ in
 
         [Service]
         Type=oneshot
-        Environment=NFS=${cfg.nfs}
+        Environment=${quoted "NFS=${cfg.nfs}"}
         Environment="RECIPIENTS=${lib.concatStringsSep " " cfg.recipients}"
         Environment=KEEP=${toString cfg.keep}
         Environment=MNT=/run/nixfleet-k0s-backup

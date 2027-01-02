@@ -27,8 +27,31 @@
 
 let
   cfg = config.nixfleet.modules.dsparkDsv4;
+  inherit (import ../lib/systemd-escape.nix { inherit config lib pkgs; })
+    execArg
+    specifiers
+    quoted
+    ;
 
   isHead = cfg.nodeRank == 0;
+
+  # The values go to the shell as quoted words. The script stays fixed.
+  recipeScript =
+    let
+      url = lib.escapeShellArg cfg.recipeUrl;
+      rev = lib.escapeShellArg cfg.recipeRev;
+    in
+    lib.concatStringsSep " " [
+      "set -eu;"
+      "git rev-parse --git-dir >/dev/null 2>&1 || git init -q;"
+      "git remote get-url origin >/dev/null 2>&1 || git remote add origin ${url};"
+      "git remote set-url origin ${url};"
+      ''if [ "$(git rev-parse --short HEAD 2>/dev/null || true)" != ${rev} ]; then''
+      "git fetch -q --depth 50 origin;"
+      "git checkout -q --detach ${rev};"
+      "fi;"
+      ''test "$(git rev-parse --short HEAD)" = ${rev}''
+    ];
 
   # `image` is an option in its own right rather than just another settings key,
   # so it gets merged in here. Nix iterates attrsets in key order, so the
@@ -41,6 +64,14 @@ let
   envText = lib.concatStringsSep "\n" (
     lib.mapAttrsToList (k: v: "${k}=${v}") (lib.filterAttrs (_: v: v != null) allSettings)
   );
+
+  # Apply one time. A second run passes, and a conflict fails.
+  applyPatch =
+    patch:
+    let
+      git = "git -C ${lib.escapeShellArg cfg.recipeDir} apply";
+    in
+    "${git} --check ${patch} && ${git} ${patch} || ${git} --reverse --check ${patch}";
 
   startScript = "${cfg.recipeDir}/start-deepseek-v4-flash-dspark.sh";
   stopScript = "${cfg.recipeDir}/stop-deepseek-v4-flash-dspark.sh";
@@ -78,7 +109,7 @@ in
     };
 
     image = lib.mkOption {
-      type = lib.types.str;
+      type = lib.types.strMatching "[^[:cntrl:]]*";
       default = "ghcr.io/anemll/dspark-vllm-gx10:0.1.1@sha256:a83948492cf13df455170fb42885f5ef4db54fefe0feff0f841ecbff464ac9d8";
       description = ''
         Runtime image, pinned by digest. The digest is what gives supply-chain
@@ -108,13 +139,13 @@ in
     };
 
     recipeUrl = lib.mkOption {
-      type = lib.types.str;
+      type = lib.types.strMatching "[^[:cntrl:]]*";
       default = "https://github.com/MiaAI-Lab/DeepSeek-v4-Flash-DSpark-2x-DGX-Spark";
       description = "Upstream recipe repository.";
     };
 
     recipeRev = lib.mkOption {
-      type = lib.types.str;
+      type = lib.types.strMatching "[^[:cntrl:]]*";
       default = "5d5a00d";
       description = ''
         Recipe commit to check out. Pinned rather than tracking a branch: the
@@ -125,7 +156,7 @@ in
     };
 
     recipeDir = lib.mkOption {
-      type = lib.types.str;
+      type = lib.types.strMatching "[^[:cntrl:]]*";
       default = "/opt/dspark";
       description = ''
         Checkout location. Must be identical on both nodes — the head passes its
@@ -134,7 +165,7 @@ in
     };
 
     user = lib.mkOption {
-      type = lib.types.str;
+      type = lib.types.strMatching "[^[:cntrl:]]*";
       default = "deploy";
       description = ''
         User that owns the checkout and runs the stack. Needs membership in
@@ -205,25 +236,16 @@ in
         enabled = true;
         text = ''
           [Unit]
-          Description=Materialize the dspark recipe at ${cfg.recipeRev}
+          Description=Materialize the dspark recipe at ${specifiers cfg.recipeRev}
           After=network-online.target
           Wants=network-online.target
 
           [Service]
           Type=oneshot
           RemainAfterExit=yes
-          User=${cfg.user}
-          WorkingDirectory=${cfg.recipeDir}
-          ExecStart=/bin/bash -c '\
-            set -eu; \
-            git rev-parse --git-dir >/dev/null 2>&1 || git init -q; \
-            git remote get-url origin >/dev/null 2>&1 || git remote add origin ${cfg.recipeUrl}; \
-            git remote set-url origin ${cfg.recipeUrl}; \
-            if [ "$(git rev-parse --short HEAD 2>/dev/null || true)" != "${cfg.recipeRev}" ]; then \
-              git fetch -q --depth 50 origin; \
-              git checkout -q --detach ${cfg.recipeRev}; \
-            fi; \
-            test "$(git rev-parse --short HEAD)" = "${cfg.recipeRev}"'
+          User=${specifiers cfg.user}
+          WorkingDirectory=${specifiers cfg.recipeDir}
+          ExecStart=/bin/bash -c ${execArg recipeScript}
 
           [Install]
           WantedBy=multi-user.target
@@ -252,7 +274,7 @@ in
           After=docker.service network-online.target dspark-recipe.service
           Requires=docker.service
           Wants=network-online.target dspark-recipe.service
-          ConditionPathExists=${startScript}
+          ConditionPathExists=${specifiers startScript}
 
           [Service]
           Type=oneshot
@@ -260,11 +282,11 @@ in
           # nothing starts this unit on a timer or a path change, and the file
           # above restarts it (systemctl restart, not start).
           RemainAfterExit=yes
-          User=${cfg.user}
-          WorkingDirectory=${cfg.recipeDir}
+          User=${specifiers cfg.user}
+          WorkingDirectory=${specifiers cfg.recipeDir}
           # systemd does not set HOME from User=, and the recipe resolves both
           # the HF cache and the SSH identity for the worker out of $HOME.
-          Environment=HOME=/home/${cfg.user}
+          Environment=${quoted "HOME=/home/${cfg.user}"}
           # Wait for DNS before anything else, because network-online.target
           # does not mean name resolution works: NetworkManager-wait-online is
           # disabled on DGX OS, so that target is reached immediately.
@@ -282,14 +304,14 @@ in
           # GLM and then fail here, leaving both models down. No shell
           # variables in the loop — systemd expands $NAME in Exec lines before
           # sh ever sees it — so the bound comes from timeout(1) instead.
-          ExecStartPre=/usr/bin/timeout 120 /bin/sh -c 'until getent hosts ${registryHost} >/dev/null 2>&1; do sleep 2; done'
+          ExecStartPre=/usr/bin/timeout 120 /bin/sh -c ${execArg "until getent hosts ${lib.escapeShellArg registryHost} >/dev/null 2>&1; do sleep 2; done"}
           # Preload module data before serving can require CUDA context synchronization.
           # The recipe copies this compose file to the peer before starting it.
-          ExecStartPre=/bin/sh -c 'git -C ${cfg.recipeDir} apply --check ${../patches/dspark-cuda-data-loading.patch} && git -C ${cfg.recipeDir} apply ${../patches/dspark-cuda-data-loading.patch} || git -C ${cfg.recipeDir} apply --reverse --check ${../patches/dspark-cuda-data-loading.patch}'
+          ExecStartPre=/bin/sh -c ${execArg (applyPatch ../patches/dspark-cuda-data-loading.patch)}
           # Backport FlashInfer #4732 before either rank imports its CUDA kernels.
-          ExecStartPre=/usr/bin/install -m 0644 ${../patches/hotfix-sparse-mla-barrier.py} ${cfg.recipeDir}/patches/hotfix-sparse-mla-barrier.py
-          ExecStartPre=/usr/bin/install -m 0644 ${../patches/flashinfer-4732.patch} ${cfg.recipeDir}/patches/flashinfer-4732.patch
-          ExecStartPre=/bin/sh -c 'git -C ${cfg.recipeDir} apply --check ${../patches/dspark-sparse-mla-barrier.patch} && git -C ${cfg.recipeDir} apply ${../patches/dspark-sparse-mla-barrier.patch} || git -C ${cfg.recipeDir} apply --reverse --check ${../patches/dspark-sparse-mla-barrier.patch}'
+          ExecStartPre=/usr/bin/install -m 0644 ${../patches/hotfix-sparse-mla-barrier.py} ${execArg "${cfg.recipeDir}/patches/hotfix-sparse-mla-barrier.py"}
+          ExecStartPre=/usr/bin/install -m 0644 ${../patches/flashinfer-4732.patch} ${execArg "${cfg.recipeDir}/patches/flashinfer-4732.patch"}
+          ExecStartPre=/bin/sh -c ${execArg (applyPatch ../patches/dspark-sparse-mla-barrier.patch)}
           # The other half of the mutual exclusion with GLM-5.3-Flash — see the
           # long note in modules/dspark-glm53.nix for why this is ExecStartPre
           # and not Conflicts=. `-` because that unit only exists on a host that
@@ -297,8 +319,8 @@ in
           # from starting; `+` because the command would otherwise inherit User=
           # below and fail on "Interactive authentication required".
           ExecStartPre=-+/usr/bin/systemctl stop glm53-flash.service
-          ExecStart=${startScript}
-          ExecStop=${stopScript}
+          ExecStart=${quoted startScript}
+          ExecStop=${quoted stopScript}
           # The start script exits 3 for "the stack is already up" and says so
           # in as many words: "Supervisors: treat exit 3 as already-up (systemd
           # SuccessExitStatus=3)". That happens on every boot, because compose

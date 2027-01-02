@@ -74,13 +74,13 @@ let
     ${cfg.package}/bin/dolt --data-dir ${lib.escapeShellArg cfg.dataDir} sql < ${remoteGrants} \
       >/dev/null 2>&1 || echo "dolt: remotesapi grant provisioning failed (non-fatal)" >&2
   '';
-  systemdExecArg =
-    (import "${pkgs.path}/nixos/lib/utils.nix" { inherit lib config pkgs; }).escapeSystemdExecArg;
+  inherit (import ../lib/systemd-escape.nix { inherit config lib pkgs; })
+    execArg
+    specifiers
+    quoted
+    ;
   serverConfig =
-    if cfg.serverConfigFile != null then
-      systemdExecArg cfg.serverConfigFile
-    else
-      "/etc/dolt/server.yaml";
+    if cfg.serverConfigFile != null then execArg cfg.serverConfigFile else "/etc/dolt/server.yaml";
 
 in
 {
@@ -95,19 +95,19 @@ in
     };
 
     user = lib.mkOption {
-      type = lib.types.str;
+      type = lib.types.strMatching "[^[:cntrl:]]*";
       default = "dolt";
       description = "Unix user the dolt server runs as";
     };
 
     group = lib.mkOption {
-      type = lib.types.str;
+      type = lib.types.strMatching "[^[:cntrl:]]*";
       default = "dolt";
       description = "Unix group the dolt server runs as";
     };
 
     dataDir = lib.mkOption {
-      type = lib.types.str;
+      type = lib.types.strMatching "[^[:cntrl:]]*";
       default = "/srv/dolt";
       description = ''
         Directory holding dolt databases. Each subdirectory is a separate
@@ -159,7 +159,7 @@ in
     };
 
     serverConfigFile = lib.mkOption {
-      type = lib.types.nullOr lib.types.str;
+      type = lib.types.nullOr (lib.types.strMatching "[^[:cntrl:]]*");
       default = null;
       description = ''
         Absolute runtime path to a complete Dolt server YAML configuration,
@@ -283,14 +283,14 @@ in
 
           [Service]
           Type=simple
-          User=${cfg.user}
-          Group=${cfg.group}
-          WorkingDirectory=${cfg.dataDir}
+          User=${specifiers cfg.user}
+          Group=${specifiers cfg.group}
+          WorkingDirectory=${specifiers cfg.dataDir}
           # ExecStartPre runs as root (+ prefix). It repairs ownership of
           # subdirectories under dataDir, one per dolt database, that the
           # directories step's top-level chown does not reach. The top-level
           # directory itself is already dolt:dolt (see modules/dolt.nix).
-          ExecStartPre=+/bin/chown -R ${cfg.user}:${cfg.group} ${cfg.dataDir}
+          ExecStartPre=+/bin/chown -R ${execArg "${cfg.user}:${cfg.group}"} ${execArg cfg.dataDir}
           # Ensure remotesapi grants exist (see grantScript). Runs as ${cfg.user}
           # (no + prefix); server isn't started yet, so the offline `dolt sql`
           # writes privileges.db without a lock conflict.
@@ -304,7 +304,7 @@ in
           ProtectSystem=strict
           ProtectHome=true
           PrivateTmp=true
-          ReadWritePaths=${cfg.dataDir}
+          ReadWritePaths=${quoted cfg.dataDir}
 
           [Install]
           WantedBy=multi-user.target

@@ -272,7 +272,12 @@ let
 in
 {
   kubevirt-llm-unit-fields = import ./kubevirt-llm-unit-fields.nix {
-    inherit lib pkgs mkCheck ubuntuConfig;
+    inherit
+      lib
+      pkgs
+      mkCheck
+      ubuntuConfig
+      ;
   };
 
   llm-inference-rocm-probe =
@@ -404,6 +409,16 @@ in
 
   pull-unit-fields = import ./pull-unit-fields.nix {
     inherit lib mkCheck ubuntuConfig;
+  };
+
+  module-unit-fields = import ./module-unit-fields.nix {
+    inherit
+      lib
+      pkgs
+      mkCheck
+      mkNixFleetConfiguration
+      ubuntuConfig
+      ;
   };
 
   sysctl-drop-in-name = import ./sysctl-drop-in-name.nix {
@@ -789,7 +804,7 @@ in
       occursBefore dsv4Unit (dnsWaitFor "ghcr.io")
         "systemctl stop glm53-flash.service";
 
-    "the DNS wait precedes ExecStart" = occursBefore dsv4Unit (dnsWaitFor "ghcr.io") "ExecStart=/opt";
+    "the DNS wait precedes ExecStart" = occursBefore dsv4Unit (dnsWaitFor "ghcr.io") "ExecStart=\"/opt";
 
     # The module this was modelled on must keep its own wait.
     "compose validation precedes the GLM eviction" =
@@ -801,7 +816,7 @@ in
 
   dsv4-cuda-data-loading =
     let
-      line = lib.findFirst (lib.hasPrefix "ExecStartPre=/bin/sh -c 'git -C") "" (
+      line = lib.findFirst (lib.hasPrefix "ExecStartPre=/bin/sh -c \"git -C") "" (
         lib.splitString "\n" dsv4Unit
       );
       command = builtins.replaceStrings [ "/opt/dspark" ] [ "$PWD/recipe" ] (
@@ -837,8 +852,8 @@ in
     '';
 
   dsv4-sparse-mla-barrier =
-    assert occursBefore dsv4Unit "hotfix-sparse-mla-barrier.py" "ExecStart=/opt";
-    assert occursBefore dsv4Unit "flashinfer-4732.patch" "ExecStart=/opt";
+    assert occursBefore dsv4Unit "hotfix-sparse-mla-barrier.py" "ExecStart=\"/opt";
+    assert occursBefore dsv4Unit "flashinfer-4732.patch" "ExecStart=\"/opt";
     pkgs.runCommand "check-dsv4-sparse-mla-barrier" { nativeBuildInputs = [ pkgs.python3 ]; } ''
       mkdir patches tests
       cp ${../patches/hotfix-sparse-mla-barrier.py} patches/hotfix-sparse-mla-barrier.py
@@ -1287,7 +1302,7 @@ in
     # dolt itself creates under dataDir (each dolt database), which Step 4's
     # top-level chown does not reach.
     "dolt-server.service still repairs ownership on start" =
-      occursBefore doltServerUnit "ExecStartPre=+/bin/chown -R dolt:dolt /srv/dolt"
+      occursBefore doltServerUnit "ExecStartPre=+/bin/chown -R \"dolt:dolt\" \"/srv/dolt\""
         "sql-server --config /etc/dolt/server.yaml";
   };
 
@@ -1345,7 +1360,7 @@ in
       "rank 0 has no SSH line" = !(hasSubstring fleet "RANK0_SSH");
       "the tp4 unit waits for the LAN of the host" =
         hasSubstring tp4.systemd.units."dsv41-tp4.service".text
-          ''" 192.0.2."'';
+          "' 192.0.2.'";
       "the tp2 head starts the model and has a watchdog" =
         tp2.systemd.units."dsv41-tp2.service".enabled && tp2.modules.modelWatchdog.probes ? dsv41-tp2;
       "a tp2 worker has docker access but no service" =

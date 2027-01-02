@@ -25,13 +25,17 @@
 
 let
   cfg = config.nixfleet.modules.juicefs;
+  inherit (import ../lib/systemd-escape.nix { inherit config lib pkgs; })
+    execArg
+    specifiers
+    ;
 in
 {
   options.nixfleet.modules.juicefs = {
     enable = lib.mkEnableOption "JuiceFS client mount at /mnt/fleet";
 
     mountPoint = lib.mkOption {
-      type = lib.types.str;
+      type = lib.types.strMatching "[^[:cntrl:]]*";
       default = "/mnt/fleet";
       description = "Where to mount the JuiceFS filesystem";
     };
@@ -250,7 +254,7 @@ in
         enabled = true;
         text = ''
           [Unit]
-          Description=JuiceFS mount at ${cfg.mountPoint}
+          Description=JuiceFS mount at ${specifiers cfg.mountPoint}
           After=network-online.target
           Wants=network-online.target
 
@@ -259,7 +263,7 @@ in
           RuntimeDirectory=juicefs
           RuntimeDirectoryMode=0700
           ExecStart=/usr/local/bin/juicefs-mount-fleet
-          ExecStop=${pkgs.juicefs}/bin/juicefs umount ${cfg.mountPoint}
+          ExecStop=${pkgs.juicefs}/bin/juicefs umount ${execArg cfg.mountPoint}
           Restart=on-failure
           RestartSec=30s
           TimeoutStartSec=120s
