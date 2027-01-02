@@ -28,6 +28,8 @@ func TestExportToK8sSecretChain(t *testing.T) {
 		t.Fatal(err)
 	}
 	matching := append(bytes.Clone(cert.CertPEM), ca.CertPEM...)
+	leaf := bytes.TrimSuffix(cert.CertPEM, []byte("\n"))
+	badBoundary := append(bytes.Clone(leaf), 'x', '\n')
 	for _, tt := range []struct {
 		name        string
 		chain, want []byte
@@ -39,9 +41,12 @@ func TestExportToK8sSecretChain(t *testing.T) {
 		{"leaf only", cert.CertPEM, cert.CertPEM, "false"},
 		{"leaf and key", append(bytes.Clone(cert.CertPEM), cert.KeyPEM...), cert.CertPEM, "false"},
 		{"chain and key", append(bytes.Clone(matching), cert.KeyPEM...), matching, "true"},
+		{"bad boundary with issuer", append(bytes.Clone(badBoundary), ca.CertPEM...), cert.CertPEM, "false"},
+		{"bad boundary without issuer", badBoundary, cert.CertPEM, "false"},
 	} {
 		t.Run(tt.name, func(t *testing.T) {
 			saved := *cert
+			saved.CertPEM = leaf
 			saved.ChainPEM = tt.chain
 			if err := d.store.SaveHostCert(&saved); err != nil {
 				t.Fatal(err)
