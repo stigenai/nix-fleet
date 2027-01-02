@@ -168,6 +168,8 @@ func (s *Store) LoadIntermediateCA(ctx context.Context) (*IntermediateCA, error)
 
 type Issuer interface {
 	IssueCert(*CertRequest) (*IssuedCert, error)
+	// signCSRCert signs a CSR and returns the leaf, then any intermediate.
+	signCSRCert(*x509.CertificateRequest, time.Duration) ([]byte, error)
 }
 
 // LoadIssuer returns the issuer, its name, and its root certificate.

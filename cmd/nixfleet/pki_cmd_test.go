@@ -20,7 +20,16 @@ import (
 	"testing"
 	"time"
 
+	"context"
+	"crypto/ecdsa"
+	"crypto/elliptic"
+	"crypto/rand"
+	"crypto/x509/pkix"
+	"encoding/base64"
 	"github.com/nixfleet/nixfleet/internal/pki"
+	"io"
+	"net"
+	"net/http"
 )
 
 // The exported Secret manifest embeds tls.key, so the file must never be
@@ -799,6 +808,245 @@ func testPKIRenewChain(t *testing.T, offline bool) {
 	}
 	if _, err := tls.LoadX509KeyPair(filepath.Join(host, "host.crt"), filepath.Join(host, "host.key.age")); err != nil {
 		t.Fatal(err)
+	}
+}
+
+// startServe runs pki certmanager serve on a free loopback port. The channel
+// gets the command error. A cleanup stops and joins the server.
+func startServe(t *testing.T, dir string) (string, <-chan error) {
+	t.Helper()
+	l, err := net.Listen("tcp", "127.0.0.1:0")
+	if err != nil {
+		t.Fatal(err)
+	}
+	addr := l.Addr().String()
+	l.Close()
+	cmd := rootCmd()
+	cmd.SetOut(io.Discard)
+	cmd.SetErr(io.Discard)
+	cmd.SetArgs([]string{"pki", "certmanager", "serve", "--pki-dir", dir, "--listen", addr,
+		"--allow-dns", "*.example.com", "--allow-ip", "10.1.0.0/16"})
+	ctx, cancel := context.WithCancel(context.Background())
+	done, exited := make(chan error, 1), make(chan struct{})
+	go func() {
+		done <- cmd.ExecuteContext(ctx)
+		close(exited)
+	}()
+	t.Cleanup(func() {
+		cancel()
+		select {
+		case <-exited:
+		case <-time.After(10 * time.Second):
+			t.Error("the server did not stop")
+		}
+	})
+	return "http://" + addr, done
+}
+
+// signOnServe waits for /health, then sends one CSR for name to /sign.
+func signOnServe(t *testing.T, url string, done <-chan error, name string) (int, []byte, *x509.CertificateRequest) {
+	t.Helper()
+	client := &http.Client{Timeout: 5 * time.Second}
+	for deadline := time.Now().Add(10 * time.Second); ; time.Sleep(20 * time.Millisecond) {
+		select {
+		case err := <-done:
+			t.Fatalf("serve stopped: %v", err)
+		default:
+		}
+		resp, err := client.Get(url + "/health")
+		if err == nil {
+			resp.Body.Close()
+			if resp.StatusCode != http.StatusOK {
+				t.Fatalf("health status = %d", resp.StatusCode)
+			}
+			break
+		}
+		if time.Now().After(deadline) {
+			t.Fatal(err)
+		}
+	}
+	key, err := ecdsa.GenerateKey(elliptic.P256(), rand.Reader)
+	if err != nil {
+		t.Fatal(err)
+	}
+	der, err := x509.CreateCertificateRequest(rand.Reader, &x509.CertificateRequest{
+		Subject:     pkix.Name{CommonName: name},
+		DNSNames:    []string{name},
+		IPAddresses: []net.IP{net.ParseIP("10.1.2.3")},
+	}, key)
+	if err != nil {
+		t.Fatal(err)
+	}
+	csr, err := x509.ParseCertificateRequest(der)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var req pki.CertManagerSignRequest
+	req.Spec.SignerName = pki.DefaultSignerName
+	req.Spec.Request = base64.StdEncoding.EncodeToString(pem.EncodeToMemory(&pem.Block{Type: "CERTIFICATE REQUEST", Bytes: der}))
+	body, err := json.Marshal(req)
+	if err != nil {
+		t.Fatal(err)
+	}
+	resp, err := client.Post(url+"/sign", "application/json", bytes.NewReader(body))
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer resp.Body.Close()
+	var got pki.CertManagerSignResponse
+	if err := json.NewDecoder(resp.Body).Decode(&got); err != nil {
+		t.Fatal(err)
+	}
+	chain, err := base64.StdEncoding.DecodeString(got.Status.Certificate)
+	if err != nil {
+		t.Fatal(err)
+	}
+	return resp.StatusCode, chain, csr
+}
+
+func TestPKIServeIssuer(t *testing.T) {
+	ca := func(dir, name string) string { return filepath.Join(dir, "ca", name) }
+	must := func(t *testing.T, err error) {
+		t.Helper()
+		if err != nil {
+			t.Fatal(err)
+		}
+	}
+	read := func(t *testing.T, path string) []byte {
+		t.Helper()
+		data, err := os.ReadFile(path)
+		must(t, err)
+		return data
+	}
+	addIntermediate := func(t *testing.T, dir string) {
+		t.Helper()
+		out, err := runCLI(t, "pki", "init-intermediate", "--recipient", "age1x", "--pki-dir", dir)
+		if err != nil {
+			t.Fatalf("%v\n%s", err, out)
+		}
+	}
+	parse := func(t *testing.T, data []byte) []*x509.Certificate {
+		t.Helper()
+		var certs []*x509.Certificate
+		for len(data) > 0 {
+			block, rest := pem.Decode(data)
+			if block == nil || block.Type != "CERTIFICATE" {
+				t.Fatalf("response holds data that is not a certificate: %q", data)
+			}
+			cert, err := x509.ParseCertificate(block.Bytes)
+			must(t, err)
+			certs, data = append(certs, cert), rest
+		}
+		return certs
+	}
+
+	for _, tc := range []struct {
+		name                         string
+		intermediate, offline, extra bool
+	}{
+		{name: "root only"},
+		{name: "intermediate", intermediate: true},
+		{name: "offline root", intermediate: true, offline: true},
+		{name: "extra data in intermediate.crt", intermediate: true, offline: true, extra: true},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			dir := pkiDir(t)
+			if tc.intermediate {
+				addIntermediate(t, dir)
+			}
+			if tc.offline {
+				must(t, os.Remove(ca(dir, "root.key.age")))
+			}
+			var want []*x509.Certificate
+			if tc.intermediate {
+				want = parse(t, read(t, ca(dir, "intermediate.crt")))
+			}
+			if tc.extra {
+				path := ca(dir, "intermediate.crt")
+				data := append(read(t, path), "-----BEGIN OTHER-----\nenp6\n-----END OTHER-----\ntrailing\n"...)
+				must(t, os.WriteFile(path, data, 0600))
+			}
+			url, done := startServe(t, dir)
+			code, chain, csr := signOnServe(t, url, done, "host.example.com")
+			if code != http.StatusOK {
+				t.Fatalf("status = %d", code)
+			}
+			certs := parse(t, chain)
+			if len(certs) != 1+len(want) {
+				t.Fatalf("got %d certificates, want %d", len(certs), 1+len(want))
+			}
+			leaf := certs[0]
+			roots, intermediates := x509.NewCertPool(), x509.NewCertPool()
+			roots.AddCert(parse(t, read(t, ca(dir, "root.crt")))[0])
+			if tc.intermediate {
+				if !certs[1].Equal(want[0]) {
+					t.Error("the second certificate is not the intermediate")
+				}
+				intermediates.AddCert(certs[1])
+				if _, err := leaf.Verify(x509.VerifyOptions{Roots: roots}); err == nil {
+					t.Error("the leaf verifies without the intermediate")
+				}
+			}
+			if _, err := leaf.Verify(x509.VerifyOptions{DNSName: "host.example.com", Roots: roots, Intermediates: intermediates}); err != nil {
+				t.Error(err)
+			}
+			if !reflect.DeepEqual(leaf.PublicKey, csr.PublicKey) || leaf.Subject.CommonName != "host.example.com" ||
+				!slices.Equal(leaf.DNSNames, []string{"host.example.com"}) ||
+				len(leaf.IPAddresses) != 1 || !leaf.IPAddresses[0].Equal(net.ParseIP("10.1.2.3")) {
+				t.Errorf("the leaf does not match the CSR: %v %v %v", leaf.Subject, leaf.DNSNames, leaf.IPAddresses)
+			}
+			if leaf.IsCA || !leaf.BasicConstraintsValid ||
+				leaf.KeyUsage != x509.KeyUsageDigitalSignature|x509.KeyUsageKeyEncipherment ||
+				!slices.Equal(leaf.ExtKeyUsage, []x509.ExtKeyUsage{x509.ExtKeyUsageServerAuth, x509.ExtKeyUsageClientAuth}) {
+				t.Errorf("leaf constraints: CA %v, usage %v %v", leaf.IsCA, leaf.KeyUsage, leaf.ExtKeyUsage)
+			}
+			code, chain, _ = signOnServe(t, url, done, "evil.invalid")
+			if code != http.StatusForbidden || len(chain) != 0 {
+				t.Errorf("unauthorized name: status = %d, %d bytes", code, len(chain))
+			}
+		})
+	}
+
+	garbage := func(name string) func(*testing.T, string) {
+		return func(t *testing.T, dir string) { must(t, os.WriteFile(ca(dir, name), []byte("garbage"), 0600)) }
+	}
+	remove := func(name string) func(*testing.T, string) {
+		return func(t *testing.T, dir string) { must(t, os.Remove(ca(dir, name))) }
+	}
+	for _, tc := range []struct {
+		name, want   string
+		intermediate bool
+		damage       func(*testing.T, string)
+	}{
+		{"no issuer key", "CA not initialized", false, remove("root.key.age")},
+		{"no intermediate key", "loading intermediate CA", true, remove("intermediate.key.age")},
+		{"no intermediate certificate", "loading intermediate CA", true, remove("intermediate.crt")},
+		{"bad intermediate key", "loading intermediate CA", true, garbage("intermediate.key.age")},
+		{"bad intermediate certificate", "loading intermediate CA", true, garbage("intermediate.crt")},
+		{"intermediate of another root", "did not sign", true, func(t *testing.T, dir string) {
+			other := pkiDir(t)
+			addIntermediate(t, other)
+			for _, name := range []string{"intermediate.crt", "intermediate.key.age"} {
+				must(t, os.WriteFile(ca(dir, name), read(t, ca(other, name)), 0600))
+			}
+		}},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			dir := pkiDir(t)
+			if tc.intermediate {
+				addIntermediate(t, dir)
+			}
+			tc.damage(t, dir)
+			_, done := startServe(t, dir)
+			select {
+			case err := <-done:
+				if err == nil || !strings.Contains(err.Error(), tc.want) {
+					t.Errorf("error = %v, want one that has %q", err, tc.want)
+				}
+			case <-time.After(3 * time.Second):
+				t.Error("the server started")
+			}
+		})
 	}
 }
 

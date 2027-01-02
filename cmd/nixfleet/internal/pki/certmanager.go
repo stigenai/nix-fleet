@@ -96,12 +96,12 @@ func isLoopbackAddr(addr string) bool {
 
 // CertManagerWebhook handles cert-manager signing requests
 type CertManagerWebhook struct {
-	ca     *CA
+	issuer Issuer
 	config *CertManagerConfig
 }
 
 // NewCertManagerWebhook creates a new webhook handler
-func NewCertManagerWebhook(ca *CA, config *CertManagerConfig) *CertManagerWebhook {
+func NewCertManagerWebhook(issuer Issuer, config *CertManagerConfig) *CertManagerWebhook {
 	if config == nil {
 		config = DefaultCertManagerConfig()
 	}
@@ -109,7 +109,7 @@ func NewCertManagerWebhook(ca *CA, config *CertManagerConfig) *CertManagerWebhoo
 		config.SignerName = DefaultSignerName
 	}
 	return &CertManagerWebhook{
-		ca:     ca,
+		issuer: issuer,
 		config: config,
 	}
 }
@@ -182,7 +182,7 @@ func (w *CertManagerWebhook) SignCSR(csrPEM []byte, validity time.Duration) ([]b
 		validity = max
 	}
 
-	return w.ca.signCSRCert(csr, validity)
+	return w.issuer.signCSRCert(csr, validity)
 }
 
 // checkCSR applies the authorization rules: no CA certificates, no key types
@@ -720,13 +720,28 @@ func loadClientCAPool(path string) (*x509.CertPool, error) {
 // certificate for some other key. Only names and validity are taken from the
 // CSR; key usage and basic constraints come from us.
 func (ca *CA) signCSRCert(csr *x509.CertificateRequest, validity time.Duration) ([]byte, error) {
+	return signCSRLeaf(ca.Certificate, ca.PrivateKey, csr, validity)
+}
+
+// signCSRCert returns the leaf, then the intermediate, so a client that trusts
+// only the root can build the chain. It encodes the parsed certificate, so no
+// other data in intermediate.crt reaches the response.
+func (ica *IntermediateCA) signCSRCert(csr *x509.CertificateRequest, validity time.Duration) ([]byte, error) {
+	leaf, err := signCSRLeaf(ica.Certificate, ica.PrivateKey, csr, validity)
+	if err != nil {
+		return nil, err
+	}
+	return append(leaf, pem.EncodeToMemory(&pem.Block{Type: "CERTIFICATE", Bytes: ica.Certificate.Raw})...), nil
+}
+
+func signCSRLeaf(signer *x509.Certificate, key *ecdsa.PrivateKey, csr *x509.CertificateRequest, validity time.Duration) ([]byte, error) {
 	serialNumber, err := generateSerialNumber()
 	if err != nil {
 		return nil, fmt.Errorf("generating serial number: %w", err)
 	}
 
 	now := time.Now()
-	validity, err = capValidity(ca.Certificate, now, validity)
+	validity, err = capValidity(signer, now, validity)
 	if err != nil {
 		return nil, err
 	}
@@ -734,7 +749,7 @@ func (ca *CA) signCSRCert(csr *x509.CertificateRequest, validity time.Duration) 
 		SerialNumber: serialNumber,
 		Subject: pkix.Name{
 			CommonName:   csr.Subject.CommonName,
-			Organization: ca.Certificate.Subject.Organization,
+			Organization: signer.Subject.Organization,
 		},
 		NotBefore:             now,
 		NotAfter:              now.Add(validity),
@@ -746,7 +761,7 @@ func (ca *CA) signCSRCert(csr *x509.CertificateRequest, validity time.Duration) 
 		IPAddresses:           csr.IPAddresses,
 	}
 
-	certDER, err := x509.CreateCertificate(rand.Reader, template, ca.Certificate, csr.PublicKey, ca.PrivateKey)
+	certDER, err := x509.CreateCertificate(rand.Reader, template, signer, csr.PublicKey, key)
 	if err != nil {
 		return nil, fmt.Errorf("signing certificate: %w", err)
 	}
