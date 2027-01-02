@@ -1018,7 +1018,7 @@ func TestPKIServeIssuer(t *testing.T) {
 		intermediate bool
 		damage       func(*testing.T, string)
 	}{
-		{"no issuer key", "CA not initialized", false, remove("root.key.age")},
+		{"no issuer key", "loading CA", false, remove("root.key.age")},
 		{"no intermediate key", "loading intermediate CA", true, remove("intermediate.key.age")},
 		{"no intermediate certificate", "loading intermediate CA", true, remove("intermediate.crt")},
 		{"bad intermediate key", "loading intermediate CA", true, garbage("intermediate.key.age")},
@@ -1942,4 +1942,310 @@ func TestPKIInitRefusesEmptyValidity(t *testing.T) {
 			checkCert(t, crt, tc.days)
 		})
 	}
+}
+
+// A file of the root CA, in any state, stops `pki init` without --force.
+func TestPKIInitKeepsCA(t *testing.T) {
+	names := []string{"root.crt", "root.key.age", "intermediate.crt", "intermediate.key.age"}
+	const advice = "CA not initialized. Run 'nixfleet pki init' first"
+	initCA := func(t *testing.T, dir string) error {
+		t.Helper()
+		_, err := runCLI(t, "pki", "init", "--recipient", "age1x", "--pki-dir", dir)
+		return err
+	}
+	serve := func(t *testing.T, dir string) error {
+		t.Helper()
+		_, err := runCLI(t, "pki", "certmanager", "serve", "--pki-dir", dir)
+		if err == nil {
+			t.Fatal("certmanager serve passed without --allow-dns")
+		}
+		return err
+	}
+	// fixture keeps the CA files whose bit is set in mask.
+	fixture := func(t *testing.T, mask int) string {
+		t.Helper()
+		dir := pkiDir(t)
+		if out, err := runCLI(t, "pki", "init-intermediate", "--recipient", "age1x", "--pki-dir", dir); err != nil {
+			t.Fatalf("%v\n%s", err, out)
+		}
+		for i, name := range names {
+			if mask&(1<<i) == 0 {
+				if err := os.Remove(filepath.Join(dir, "ca", name)); err != nil {
+					t.Fatal(err)
+				}
+			}
+		}
+		return dir
+	}
+	denied := func(t *testing.T, dir string) {
+		t.Helper()
+		if err := initCA(t, dir); err == nil || !strings.Contains(err.Error(), "CA already exists") {
+			t.Errorf("init error = %v, want CA already exists", err)
+		}
+		if err := serve(t, dir); strings.Contains(err.Error(), "pki init") {
+			t.Errorf("serve error = %v, want no advice to run pki init", err)
+		}
+	}
+
+	for mask := range 1 << len(names) {
+		var kept []string
+		for i, name := range names {
+			if mask&(1<<i) != 0 {
+				kept = append(kept, name)
+			}
+		}
+		t.Run("files="+strings.Join(kept, ","), func(t *testing.T) {
+			if mask&3 != 0 { // a root file
+				dir := fixture(t, mask)
+				before := fileTree(t, dir)
+				denied(t, dir)
+				if got := fileTree(t, dir); !maps.Equal(got, before) {
+					t.Errorf("the PKI directory changed: %v", slices.Sorted(maps.Keys(got)))
+				}
+				return
+			}
+			var dir string
+			if mask == 0 {
+				pkiDir(t) // puts the fake age on PATH
+				dir = t.TempDir()
+				if err := serve(t, dir); err.Error() != advice {
+					t.Errorf("serve error = %v, want %q", err, advice)
+				}
+			} else {
+				dir = fixture(t, mask)
+			}
+			read := func(name string) string {
+				data, err := os.ReadFile(filepath.Join(dir, "ca", name))
+				if err != nil && !os.IsNotExist(err) {
+					t.Fatal(err)
+				}
+				return string(data)
+			}
+			crt, key := read(names[2]), read(names[3])
+			if err := initCA(t, dir); err != nil {
+				t.Fatal(err)
+			}
+			if read(names[0]) == "" || read(names[1]) == "" {
+				t.Error("init did not write both root files")
+			}
+			if read(names[2]) != crt || read(names[3]) != key {
+				t.Error("init changed the intermediate CA")
+			}
+		})
+	}
+
+	t.Run("root.crt is a dangling symlink", func(t *testing.T) {
+		pkiDir(t)
+		dir := t.TempDir()
+		link := filepath.Join(dir, "ca", "root.crt")
+		target := filepath.Join(t.TempDir(), "offline")
+		if err := os.Mkdir(filepath.Dir(link), 0755); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.Symlink(target, link); err != nil {
+			t.Fatal(err)
+		}
+		denied(t, dir)
+		if got, err := os.Readlink(link); err != nil || got != target {
+			t.Errorf("link = %q, error = %v", got, err)
+		}
+		if entries, err := os.ReadDir(filepath.Dir(link)); err != nil || len(entries) != 1 {
+			t.Errorf("ca entries = %v, error = %v", entries, err)
+		}
+		if _, err := os.Lstat(target); !os.IsNotExist(err) {
+			t.Errorf("link target error = %v, want not exist", err)
+		}
+	})
+
+	t.Run("ca is a file", func(t *testing.T) {
+		pkiDir(t)
+		dir := t.TempDir()
+		if err := os.WriteFile(filepath.Join(dir, "ca"), []byte("x"), 0600); err != nil {
+			t.Fatal(err)
+		}
+		before := fileTree(t, dir)
+		denied(t, dir)
+		if got := fileTree(t, dir); !maps.Equal(got, before) {
+			t.Errorf("the PKI directory changed: %v", slices.Sorted(maps.Keys(got)))
+		}
+	})
+
+	// The other commands must not lead the operator to an overwrite.
+	t.Run("root key offline and one intermediate file missing", func(t *testing.T) {
+		dir := fixture(t, 1|4)
+		if err := serve(t, dir); !strings.Contains(err.Error(), "loading") {
+			t.Errorf("serve error = %v, want a load error", err)
+		}
+		for _, args := range [][]string{
+			{"status"},
+			{"export"},
+			{"issue", "h1", "--recipient", "age1x"},
+			{"renew", "h1", "--recipient", "age1x"},
+			{"init-intermediate", "--recipient", "age1x"},
+			{"certmanager", "export", "--ca"},
+		} {
+			_, err := runCLI(t, append(append([]string{"pki"}, args...), "--pki-dir", dir)...)
+			if err != nil && strings.Contains(err.Error(), "pki init") {
+				t.Errorf("%v error = %v, want no advice to run pki init", args, err)
+			}
+		}
+	})
+}
+
+// A failed key encryption must not leave a CA file behind or change one.
+func TestPKIInitFailedEncryption(t *testing.T) {
+	for _, tc := range []struct {
+		name  string
+		force bool
+	}{
+		{name: "new directory"},
+		{name: "existing CA with --force", force: true},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			dir := pkiDir(t)
+			args := []string{"pki", "init", "--recipient", "age1x"}
+			var before map[string]string
+			if tc.force {
+				args = append(args, "--force")
+				before = fileTree(t, dir)
+			} else {
+				dir = t.TempDir()
+				before = map[string]string{dir: "", filepath.Join(dir, "ca"): ""}
+			}
+			args = append(args, "--pki-dir", dir)
+			t.Setenv("AGE_TEST_FAIL", filepath.Join(t.TempDir(), "partial-write"))
+			if out, err := runCLI(t, args...); err == nil {
+				t.Fatalf("init passed with a failed encryption\n%s", out)
+			}
+			if got := fileTree(t, dir); !maps.Equal(got, before) {
+				t.Fatalf("failed init changed the PKI directory: %v", slices.Sorted(maps.Keys(got)))
+			}
+			if out, err := runCLI(t, args...); err != nil {
+				t.Fatalf("second init: %v\n%s", err, out)
+			}
+		})
+	}
+}
+
+func TestPKIInitFailedSave(t *testing.T) {
+	for _, tc := range []struct {
+		name     string
+		age      string // body of a fake age that replaces the pkiDir one
+		readOnly bool   // ca/ refuses new entries
+		want     string
+	}{
+		{name: "no staging directory", readOnly: true, want: "create CA staging directory"},
+		{name: "no staged key", age: "exit 0", want: "set CA key permissions"},
+		{
+			name: "no staged certificate",
+			age:  `for last; do :; done; cat > "$last" && mkdir "${last%/*}/root.crt"`,
+			want: "writing CA certificate",
+		},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			dir := pkiDir(t)
+			before := fileTree(t, dir)
+			// An unchecked staging error makes the paths relative.
+			t.Chdir(t.TempDir())
+			if tc.age != "" {
+				bin := t.TempDir()
+				if err := os.WriteFile(filepath.Join(bin, "age"), []byte("#!/bin/sh\n"+tc.age+"\n"), 0700); err != nil {
+					t.Fatal(err)
+				}
+				t.Setenv("PATH", bin+string(os.PathListSeparator)+os.Getenv("PATH"))
+			}
+			if tc.readOnly {
+				if os.Geteuid() == 0 {
+					t.Skip("root ignores directory permissions")
+				}
+				ca := filepath.Join(dir, "ca")
+				if err := os.Chmod(ca, 0555); err != nil {
+					t.Fatal(err)
+				}
+				t.Cleanup(func() { _ = os.Chmod(ca, 0755) })
+			}
+			out, err := runCLI(t, "pki", "init", "--force", "--recipient", "age1x", "--pki-dir", dir)
+			if err == nil || !strings.Contains(err.Error(), tc.want) {
+				t.Errorf("error = %v, want %q\n%s", err, tc.want, out)
+			}
+			if got := fileTree(t, dir); !maps.Equal(got, before) {
+				t.Errorf("failed init changed the PKI directory: %v", slices.Sorted(maps.Keys(got)))
+			}
+		})
+	}
+}
+
+func TestPKIInitForce(t *testing.T) {
+	force := func(t *testing.T, dir string) error {
+		t.Helper()
+		_, err := runCLI(t, "pki", "init", "--force", "--recipient", "age1x", "--pki-dir", dir)
+		return err
+	}
+	read := func(t *testing.T, path string) string {
+		t.Helper()
+		data, err := os.ReadFile(path)
+		if err != nil {
+			t.Fatal(err)
+		}
+		return string(data)
+	}
+
+	for _, tc := range []struct {
+		name   string
+		remove string
+	}{
+		{name: "full root CA"},
+		{name: "only root.crt", remove: "root.key.age"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			dir := pkiDir(t)
+			crt := filepath.Join(dir, "ca", "root.crt")
+			key := filepath.Join(dir, "ca", "root.key.age")
+			if tc.remove != "" {
+				if err := os.Remove(filepath.Join(dir, "ca", tc.remove)); err != nil {
+					t.Fatal(err)
+				}
+			}
+			before := read(t, crt)
+			if err := force(t, dir); err != nil {
+				t.Fatal(err)
+			}
+			if read(t, crt) == before {
+				t.Error("root.crt did not change")
+			}
+			if _, err := tls.LoadX509KeyPair(crt, key); err != nil {
+				t.Error(err)
+			}
+			fi, err := os.Stat(key)
+			if err != nil {
+				t.Fatal(err)
+			}
+			if got := fi.Mode().Perm(); got != 0600 {
+				t.Errorf("root.key.age mode = %04o, want 0600", got)
+			}
+			if left, err := filepath.Glob(filepath.Join(dir, "ca", ".pki-*")); err != nil || len(left) != 0 {
+				t.Errorf("staging entries = %v, error = %v", left, err)
+			}
+		})
+	}
+
+	// The certificate goes first, so a failed publish keeps the only key.
+	t.Run("root.crt is a directory", func(t *testing.T) {
+		dir := pkiDir(t)
+		crt := filepath.Join(dir, "ca", "root.crt")
+		key := filepath.Join(dir, "ca", "root.key.age")
+		before := read(t, key)
+		if err := os.Remove(crt); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.Mkdir(crt, 0755); err != nil {
+			t.Fatal(err)
+		}
+		if err := force(t, dir); err == nil || !strings.Contains(err.Error(), "root.crt") {
+			t.Errorf("error = %v, want one that names root.crt", err)
+		}
+		if read(t, key) != before {
+			t.Error("root.key.age changed")
+		}
+	})
 }
