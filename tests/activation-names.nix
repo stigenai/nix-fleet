@@ -79,6 +79,11 @@ let
       "Pkg"
       "pkg=1.0"
       "pkg/release"
+      "a:"
+      "a:$(x)"
+      "a:b c"
+      "a:-b"
+      "a:b:c"
     ]
     // rows "accepted ${field}" read true [
       "linux-image-generic"
@@ -88,6 +93,8 @@ let
     // {
       "${field} first character" = acceptedChars (char: read "${char}a") == digits + lower;
       "${field} later character" = acceptedChars (char: read "a${char}") == "+-." + digits + lower;
+      "${field} arch first character" = acceptedChars (char: read "a:${char}") == digits + lower;
+      "${field} arch later character" = acceptedChars (char: read "a:a${char}") == "-" + digits + lower;
     };
 
   script = settings: (config settings).ubuntu.system.activateScript.text;
