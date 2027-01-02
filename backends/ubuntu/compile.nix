@@ -194,16 +194,14 @@ let
     }) cfg.secrets.items
   );
 
-  # Age identity file for the age-key mode. toString keeps a path literal out of
-  # the store.
-  ageKeyPath = toString (
+  # Age identity file for the age-key mode.
+  ageKeyPath =
     if cfg.secrets.ageKeyPath != null then
       cfg.secrets.ageKeyPath
     else if cfg.ageKeyPath != null then
       cfg.ageKeyPath
     else
-      "/root/.config/age/key.txt"
-  );
+      "/root/.config/age/key.txt";
 
   # Pull mode configuration
   pullCfg = cfg.pullMode;

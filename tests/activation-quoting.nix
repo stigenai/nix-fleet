@@ -103,7 +103,8 @@ let
     ) "a description with a single quote";
 
   # Build: run the emitted steps with stubs. "touch marker" must not run.
-  hostile = tag: "$(touch marker) ${tag}";
+  # The brackets show that the restart test does not read a path as a regex.
+  hostile = tag: "$(touch marker) [${tag}]";
   script = text (fixture hostile false);
   section =
     from: to:
@@ -132,7 +133,7 @@ pkgs.runCommand "check-activation-quoting" { } ''
   sed -E -e "s|'/fx dir|'$root/fx dir|g" -e "s| /etc/nix| $root/etc/nix|g" \
     -e 's#/nix/store/[^/ ]+/bin/(age|ssh-to-age) #\1 #g' ${steps} > steps
   mkdir -p "$root/fx dir"
-  : > "$root/fx dir/"'$(touch marker) hostkey'
+  : > "$root/fx dir/"'$(touch marker) [hostkey]'
 
   cat > run <<'RUN'
   set -euo pipefail
@@ -152,14 +153,14 @@ pkgs.runCommand "check-activation-quoting" { } ''
 
   bash run
   test ! -e marker
-  grep -Fx '/h/$(touch marker) home' useradd.args
-  grep -Fx '/h/$(touch marker) shell' useradd.args
-  grep -Fx '$(touch marker) description' useradd.args
-  grep -Fx '$(touch marker) mode' chmod.args
-  grep -Fx '$(touch marker) owner:$(touch marker) group' chown.args
-  test "$(cat "$root/fx dir/"'$(touch marker) file')" = content
-  test "$(cat "$root/fx dir/"'$(touch marker) dest')" = plain
-  test -d "$root/fx dir/"'$(touch marker) secretsdir'
+  grep -Fx '/h/$(touch marker) [home]' useradd.args
+  grep -Fx '/h/$(touch marker) [shell]' useradd.args
+  grep -Fx '$(touch marker) [description]' useradd.args
+  grep -Fx '$(touch marker) [mode]' chmod.args
+  grep -Fx '$(touch marker) [owner]:$(touch marker) [group]' chown.args
+  test "$(cat "$root/fx dir/"'$(touch marker) [file]')" = content
+  test "$(cat "$root/fx dir/"'$(touch marker) [dest]')" = plain
+  test -d "$root/fx dir/"'$(touch marker) [secretsdir]'
   grep -Fx 'restart --no-block a.service' systemctl.args
   grep -Fx 'restart --no-block b.service' systemctl.args
 
