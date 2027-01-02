@@ -106,11 +106,50 @@ let
   # The brackets show that the restart test does not read a path as a regex.
   hostile = tag: "$(touch marker) [${tag}]";
   script = text (fixture hostile false);
-  section =
-    from: to:
+  sectionOf =
+    body: from: to:
     "# Step ${from}:"
-    + lib.head (lib.splitString "# Step ${to}:" (lib.last (lib.splitString "# Step ${from}:" script)));
+    + lib.head (lib.splitString "# Step ${to}:" (lib.last (lib.splitString "# Step ${from}:" body)));
+  section = sectionOf script;
   steps = pkgs.writeText "steps" (section "2" "4" + section "5" "7" + section "9" "9b");
+
+  # A mode or an owner that starts with "-" must not be an option of chmod or chown.
+  optionLike = {
+    mode = "-R";
+    owner = "--reference=/x";
+    group = "g";
+  };
+  optionSteps = pkgs.writeText "option-steps" (
+    sectionOf (text {
+      directories."/fx dir/d" = optionLike;
+      files."/fx dir/f" = optionLike // {
+        text = "content";
+      };
+      secrets = {
+        secretsDir = "/fx dir/sec";
+        sshHostKeyPath = "/fx dir/k";
+        items.s = optionLike // {
+          source = secretFile;
+          path = "/fx dir/s";
+        };
+      };
+    }) "4" "7"
+  );
+
+  # Only the directory step of the darwin backend takes a mode and an owner.
+  darwinText =
+    (import ../backends/darwin/compile.nix {
+      inherit lib pkgs;
+      config.nixfleet = {
+        host.base = "darwin";
+        directories."/d" = optionLike;
+        safeActivationPaths = false;
+        hooks = {
+          preActivate = "";
+          postActivate = "";
+        };
+      };
+    }).config.content.system.activationScripts.postActivation.text;
 
   # A space and a quote are valid in a file path and a secret name.
   spaced = host {
@@ -123,6 +162,8 @@ let
   };
 in
 assert lib.assertMsg (failures == [ ]) (lib.concatStringsSep "\n" failures);
+assert lib.hasInfix "chmod -- -R /d" darwinText;
+assert lib.hasInfix "chown -- --reference=/x:g /d" darwinText;
 pkgs.runCommand "check-activation-quoting" { } ''
   test -f ${spaced}/etc/etc/'a b/c d'
   test -f ${spaced}/etc/etc/'$(touch pwned)'"'"'x'
@@ -169,5 +210,15 @@ pkgs.runCommand "check-activation-quoting" { } ''
   bash run
   test ! -e marker
   test ! -e systemctl.args
+
+  sed -E -e "s|'/fx dir|'$root/fx dir|g" -e "s| /etc/nix| $root/etc/nix|g" \
+    -e 's#/nix/store/[^/ ]+/bin/(age|ssh-to-age) #\1 #g' ${optionSteps} > steps
+  : > "$root/fx dir/k"
+  sed -i -E 's/^(chmod|chown)\(\).*/\1() { echo "$*" >> \1.lines; }/' run
+  bash run
+  for p in d f s; do
+    grep -Fx -- "-- -R $root/fx dir/$p" chmod.lines
+    grep -Fx -- "-- --reference=/x:g $root/fx dir/$p" chown.lines
+  done
   touch $out
 ''

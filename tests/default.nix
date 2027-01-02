@@ -1464,9 +1464,15 @@ in
         mkdir -p sys-age/secrets sys-ssh/secrets bin
         cat > bin/chown <<'EOF'
         #!/bin/sh
-        exit 0
+        echo "$*" >> "$OPERANDS/chown.log"
         EOF
-        chmod +x bin/chown
+        cat > bin/chmod <<'EOF'
+        #!/bin/sh
+        echo "$*" >> "$OPERANDS/chmod.log"
+        exec ${pkgs.coreutils}/bin/chmod "$@"
+        EOF
+        chmod +x bin/chown bin/chmod
+        export OPERANDS="$PWD"
 
         # Exercise age-key mode
         age-keygen -o key.txt 2>pub.txt
@@ -1519,6 +1525,11 @@ in
         test "$(stat -c '%a' "$PWD/run-ssh/node-key")" = "440"
         test "$(cat "$PWD/run-ssh/node-key")" = "ssh-derived-secret"
         test -z "$(find "$PWD/run-ssh" -name '.*' -print)"
+
+        # A mode or an owner from secrets.json is never an option.
+        grep -E '^-- 0400 ' chmod.log
+        grep -E '^-- 0440 ' chmod.log
+        test "$(grep -c -E '^-- root:root ' chown.log)" = 2
 
         touch "$out"
       '';
