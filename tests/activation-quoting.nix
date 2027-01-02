@@ -163,7 +163,7 @@ let
 in
 assert lib.assertMsg (failures == [ ]) (lib.concatStringsSep "\n" failures);
 assert lib.hasInfix "chmod -- -R /d" darwinText;
-assert lib.hasInfix "chown -- --reference=/x:g /d" darwinText;
+assert lib.hasInfix "chown -- '--reference=/x:g' /d" darwinText;
 pkgs.runCommand "check-activation-quoting" { } ''
   test -f ${spaced}/etc/etc/'a b/c d'
   test -f ${spaced}/etc/etc/'$(touch pwned)'"'"'x'

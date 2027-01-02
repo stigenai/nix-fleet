@@ -195,8 +195,8 @@ in
                 else
                   "mkdir -p ${escapeShellArg path}"
               }
-              chmod ${escapeShellArg dirCfg.mode} ${escapeShellArg path}
-              chown ${escapeShellArg "${dirCfg.owner}:${dirCfg.group}"} ${escapeShellArg path}
+              chmod -- ${escapeShellArg dirCfg.mode} ${escapeShellArg path}
+              chown -- ${escapeShellArg "${dirCfg.owner}:${dirCfg.group}"} ${escapeShellArg path}
             '') cfg.directories
           );
 

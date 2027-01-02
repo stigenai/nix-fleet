@@ -703,8 +703,8 @@ let
       mkdir -p "$dst_dir"
       TMP_SECRET="$(mktemp "$dst_dir/.nixfleet-secret.XXXXXX")"
       "${pkgs.age}/bin/age" -d -i "$AGE_IDENTITY" -o "$TMP_SECRET" "$src"
-      chmod "$mode" "$TMP_SECRET"
-      chown "$owner:$group" "$TMP_SECRET"
+      chmod -- "$mode" "$TMP_SECRET"
+      chown -- "$owner:$group" "$TMP_SECRET"
       mv -f "$TMP_SECRET" "$dst"
       TMP_SECRET=""
     done <<< "$SECRET_NAMES"
@@ -866,8 +866,8 @@ let
           else
             "mkdir -p ${escapeShellArg path}"
         }
-        chmod ${escapeShellArg dirCfg.mode} ${escapeShellArg path}
-        chown ${escapeShellArg "${dirCfg.owner}:${dirCfg.group}"} ${escapeShellArg path}
+        chmod -- ${escapeShellArg dirCfg.mode} ${escapeShellArg path}
+        chown -- ${escapeShellArg "${dirCfg.owner}:${dirCfg.group}"} ${escapeShellArg path}
       '') cfg.directories
     )}
 
@@ -946,8 +946,8 @@ let
               if ! cmp -s "$TEMP_SECRET" "$SECRET_DST" 2>/dev/null; then
                 log "  Updating secret: $SECRET_NAME"
                 mv "$TEMP_SECRET" "$SECRET_DST"
-                chmod ${escapeShellArg secretCfg.mode} "$SECRET_DST"
-                chown ${escapeShellArg "${secretCfg.owner}:${secretCfg.group}"} "$SECRET_DST"
+                chmod -- ${escapeShellArg secretCfg.mode} "$SECRET_DST"
+                chown -- ${escapeShellArg "${secretCfg.owner}:${secretCfg.group}"} "$SECRET_DST"
                 CHANGED_SECRETS="$CHANGED_SECRETS $SECRET_NAME"
               else
                 rm -f "$TEMP_SECRET"
@@ -993,8 +993,8 @@ let
               CHANGED_FILES+=" "${escapeShellArg path}
             fi
             # Ownership and mode can change without changing file contents.
-            chmod ${escapeShellArg fileCfg.mode} ${escapeShellArg path}
-            chown ${escapeShellArg "${fileCfg.owner}:${fileCfg.group}"} ${escapeShellArg path}
+            chmod -- ${escapeShellArg fileCfg.mode} ${escapeShellArg path}
+            chown -- ${escapeShellArg "${fileCfg.owner}:${fileCfg.group}"} ${escapeShellArg path}
           fi
         ''
       ) cfg.files
