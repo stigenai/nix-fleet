@@ -65,8 +65,7 @@ let
       "Pkg"
     ]
     // {
-      "${field} first character" =
-        acceptedChars (char: read "${char}a") == digits + upper + "_" + lower;
+      "${field} first character" = acceptedChars (char: read "${char}a") == digits + upper + "_" + lower;
       "${field} later character" =
         acceptedChars (char: read "a${char}") == "-." + digits + upper + "_" + lower;
     };
@@ -97,7 +96,13 @@ mkCheck "activation-names" (
   lib.concatMapAttrs accountRows accountFields
   // lib.concatMapAttrs aptRows aptFields
   // {
-    "activation refuses a bad user key" = !accepts (script { users."$(x)" = { }; });
-    "activation refuses a bad group key" = !accepts (script { groups."$(x)" = { }; });
+    "activation refuses a bad user key" =
+      !accepts (script {
+        users."$(x)" = { };
+      });
+    "activation refuses a bad group key" =
+      !accepts (script {
+        groups."$(x)" = { };
+      });
   }
 )
