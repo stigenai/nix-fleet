@@ -13,6 +13,23 @@ let
   unitNamePattern = "[A-Za-z0-9_][A-Za-z0-9:_.@-]*[.](service|socket|timer|path|mount|automount|swap|target|slice)";
   unitNameType = types.strMatching unitNamePattern;
 
+  # These names go into the root activation script as they are.
+  accountNamePattern = "[A-Za-z0-9_][A-Za-z0-9_.-]*";
+  accountNameType = types.strMatching accountNamePattern;
+  aptNamePattern = "[a-z0-9][a-z0-9+.-]*(:[a-z0-9][a-z0-9-]*)?";
+  aptNameType = types.strMatching aptNamePattern;
+
+  # attrsOf does not check its keys, so each named set needs this.
+  checkNames =
+    option: type: attrs:
+    let
+      invalid = filter (name: !type.check name) (attrNames attrs);
+    in
+    if invalid == [ ] then
+      attrs
+    else
+      throw "nixfleet.${option}: Invalid names ${builtins.toJSON invalid}";
+
   # File definition type
   fileType = types.submodule (
     { name, ... }:
@@ -94,15 +111,15 @@ let
         };
 
         group = mkOption {
-          type = types.str;
+          type = accountNameType;
           default = name;
-          description = "Primary group";
+          description = "Primary group. The name must match ${accountNamePattern}.";
         };
 
         extraGroups = mkOption {
-          type = types.listOf types.str;
+          type = types.listOf accountNameType;
           default = [ ];
-          description = "Additional groups";
+          description = "Additional groups. Each name must match ${accountNamePattern}.";
         };
 
         home = mkOption {
@@ -355,27 +372,27 @@ in
     # package is missing/present-but-should-be-absent/not-held.
     apt = {
       packages = mkOption {
-        type = types.listOf types.str;
+        type = types.listOf aptNameType;
         default = [ ];
         example = [
           "nfs-common"
           "rocm-smi"
         ];
-        description = "APT packages to ensure are installed.";
+        description = "APT packages to ensure are installed. Each name must match ${aptNamePattern}.";
       };
 
       absent = mkOption {
-        type = types.listOf types.str;
+        type = types.listOf aptNameType;
         default = [ ];
         example = [ "snapd" ];
-        description = "APT packages to ensure are removed.";
+        description = "APT packages to ensure are removed. Each name must match ${aptNamePattern}.";
       };
 
       hold = mkOption {
-        type = types.listOf types.str;
+        type = types.listOf aptNameType;
         default = [ ];
         example = [ "linux-image-generic" ];
-        description = "APT packages to mark held (apt-mark hold) so upgrades skip them.";
+        description = "APT packages to mark held (apt-mark hold) so upgrades skip them. Each name must match ${aptNamePattern}.";
       };
     };
 
@@ -403,15 +420,7 @@ in
       units = mkOption {
         type = types.attrsOf unitType;
         default = { };
-        apply =
-          units:
-          let
-            invalid = filter (name: !unitNameType.check name) (attrNames units);
-          in
-          if invalid == [ ] then
-            units
-          else
-            throw "nixfleet.systemd.units: Invalid unit names ${builtins.toJSON invalid}";
+        apply = checkNames "systemd.units" unitNameType;
         description = "Systemd unit files to manage. Each name must match ${unitNamePattern}.";
       };
     };
@@ -420,14 +429,16 @@ in
     users = mkOption {
       type = types.attrsOf userType;
       default = { };
-      description = "Users to manage";
+      apply = checkNames "users" accountNameType;
+      description = "Users to manage. Each name must match ${accountNamePattern}.";
     };
 
     # Groups
     groups = mkOption {
       type = types.attrsOf groupType;
       default = { };
-      description = "Groups to manage";
+      apply = checkNames "groups" accountNameType;
+      description = "Groups to manage. Each name must match ${accountNamePattern}.";
     };
 
     # Directories
