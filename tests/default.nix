@@ -1274,7 +1274,8 @@ in
     "the directories step chowns dataDir to dolt:dolt" =
       hasSubstring doltActivation "chown -- dolt:dolt /srv/dolt";
 
-    "the directories step chmods dataDir to 0750" = hasSubstring doltActivation "chmod -- 0750 /srv/dolt";
+    "the directories step chmods dataDir to 0750" =
+      hasSubstring doltActivation "chmod -- 0750 /srv/dolt";
 
     "the directories step never leaves dataDir root:root" =
       !(hasSubstring doltActivation "chown -- root:root /srv/dolt");

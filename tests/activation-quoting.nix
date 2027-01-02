@@ -151,8 +151,18 @@ let
       };
     }).config.content.system.activationScripts.postActivation.text;
 
+  # A source below a store output can hold a space.
+  spacedSource = "${
+    pkgs.runCommand "spaced-source" { } "mkdir $out; echo plain > $out/'my file'"
+  }/my file";
+
   # A space and a quote are valid in a file path and a secret name.
   spaced = host {
+    files."/etc/from-source".source = spacedSource;
+    secrets.items.from-source = {
+      source = spacedSource;
+      path = "/run/from-source";
+    };
     files."/etc/a b/c d".text = "content";
     files."/etc/$(touch pwned)'x".text = "content";
     secrets.items."s p" = {
@@ -168,6 +178,8 @@ pkgs.runCommand "check-activation-quoting" { } ''
   test -f ${spaced}/etc/etc/'a b/c d'
   test -f ${spaced}/etc/etc/'$(touch pwned)'"'"'x'
   test -f ${spaced}/secrets/'s p.age'
+  test "$(cat ${spaced}/etc/etc/from-source)" = plain
+  test "$(cat ${spaced}/secrets/from-source.age)" = plain
 
   root="$PWD/root"
   # Move each destination into the build directory. /etc/nix is from nix-config.nix.
