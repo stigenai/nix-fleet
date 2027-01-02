@@ -98,15 +98,16 @@ func (s *Store) LoadCA(ctx context.Context) (*CA, error) {
 	return LoadCA(certPEM, keyPEM)
 }
 
-// IntermediateCAExists checks if an intermediate CA has been initialized
+// IntermediateCAExists reports if an intermediate CA exists: ca/intermediate.crt
+// or ca/intermediate.key.age is present. It fails closed: a dangling link or a
+// stat error also counts.
 func (s *Store) IntermediateCAExists() bool {
-	intermediateCertPath := filepath.Join(s.baseDir, "ca", "intermediate.crt")
-	intermediateKeyPath := filepath.Join(s.baseDir, "ca", "intermediate.key.age")
-
-	_, certErr := os.Stat(intermediateCertPath)
-	_, keyErr := os.Stat(intermediateKeyPath)
-
-	return certErr == nil && keyErr == nil
+	for _, name := range []string{"intermediate.crt", "intermediate.key.age"} {
+		if _, err := os.Lstat(filepath.Join(s.baseDir, "ca", name)); !os.IsNotExist(err) {
+			return true
+		}
+	}
+	return false
 }
 
 // SaveIntermediateCA saves the intermediate CA certificate and encrypted private key
@@ -116,22 +117,34 @@ func (s *Store) SaveIntermediateCA(ica *IntermediateCA) error {
 		return fmt.Errorf("creating CA directory: %w", err)
 	}
 
-	// Save intermediate certificate (public, not encrypted)
-	certPath := filepath.Join(caDir, "intermediate.crt")
-	if err := os.WriteFile(certPath, ica.CertPEM, 0644); err != nil {
-		return fmt.Errorf("writing intermediate CA certificate: %w", err)
+	stage, err := os.MkdirTemp(caDir, ".pki-")
+	if err != nil {
+		return fmt.Errorf("create CA staging directory: %w", err)
+	}
+	defer func() { _ = os.RemoveAll(stage) }()
+
+	// The key goes first, so a failed encryption changes no file.
+	keyPath := filepath.Join(stage, "intermediate.key.age")
+	if err := s.encryptAndSave(ica.KeyPEM, keyPath); err != nil {
+		return fmt.Errorf("encrypting intermediate CA private key: %w", err)
+	}
+	if err := os.Chmod(keyPath, 0600); err != nil {
+		return fmt.Errorf("set intermediate CA key permissions: %w", err)
 	}
 
-	// Save the full chain (intermediate + root)
-	chainPath := filepath.Join(caDir, "chain.crt")
-	if err := os.WriteFile(chainPath, ica.ChainPEM, 0644); err != nil {
+	// The certificate and the chain (intermediate + root) are public.
+	if err := os.WriteFile(filepath.Join(stage, "intermediate.crt"), ica.CertPEM, 0644); err != nil {
+		return fmt.Errorf("writing intermediate CA certificate: %w", err)
+	}
+	if err := os.WriteFile(filepath.Join(stage, "chain.crt"), ica.ChainPEM, 0644); err != nil {
 		return fmt.Errorf("writing CA chain: %w", err)
 	}
 
-	// Encrypt and save private key
-	keyPath := filepath.Join(caDir, "intermediate.key.age")
-	if err := s.encryptAndSave(ica.KeyPEM, keyPath); err != nil {
-		return fmt.Errorf("encrypting intermediate CA private key: %w", err)
+	// ponytail: Each rename is atomic. Use a generation directory for a group commit.
+	for _, name := range []string{"intermediate.crt", "chain.crt", "intermediate.key.age"} {
+		if err := os.Rename(filepath.Join(stage, name), filepath.Join(caDir, name)); err != nil {
+			return fmt.Errorf("publish intermediate CA file %s: %w", name, err)
+		}
 	}
 
 	return nil

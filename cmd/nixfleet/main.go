@@ -4283,6 +4283,9 @@ The intermediate CA:
 The certificate chain (intermediate + root) is automatically included
 when issuing certificates, enabling full chain validation.
 
+If ca/intermediate.crt or ca/intermediate.key.age exists, this command refuses
+to run. --force replaces the intermediate CA.
+
 Examples:
   nixfleet pki init-intermediate --config secrets/pki.yaml
   nixfleet pki init-intermediate -r age1...
@@ -4335,7 +4338,7 @@ Examples:
 
 			// Check if intermediate already exists
 			if store.IntermediateCAExists() && !force {
-				return fmt.Errorf("intermediate CA already exists. Use --force to overwrite")
+				return fmt.Errorf("intermediate CA already exists at %s. Restore any missing CA file from a backup. Use --force only to replace the intermediate CA", pkiDir)
 			}
 
 			if len(recipients) == 0 {
