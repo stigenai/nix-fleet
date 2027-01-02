@@ -580,7 +580,7 @@ esac
 			replies [][2]string
 			want    string
 		}{
-			{"plan offline", []string{"plan"}, "bad", nil, "NEW DEPLOYMENT"},
+			{"plan absent state", []string{"plan"}, "h1", nil, "NEW DEPLOYMENT"},
 			{"status generation", []string{"status"}, "h1", [][2]string{{"readlink", dropReply}}, "unknown"},
 			{"drift empty", []string{"drift", "status"}, "h1", [][2]string{{state, "{}"}}, "h1"},
 			{"drift found", []string{"drift", "status"}, "h1", [][2]string{{state, `{"drift_detected":true}`}}, "YES"},
