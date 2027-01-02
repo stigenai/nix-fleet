@@ -4,6 +4,8 @@ import (
 	"bytes"
 	"encoding/base64"
 	"encoding/pem"
+	"os"
+	"path/filepath"
 	"testing"
 )
 
@@ -102,5 +104,119 @@ func TestExportToK8sSecretRefusesBadLeaf(t *testing.T) {
 				t.Errorf("secret = %v, error = %v, want no secret and an error", secret != nil, err)
 			}
 		})
+	}
+}
+
+func TestExportCASecretsHoldOnlyCertificates(t *testing.T) {
+	d, ca := renewFixture(t)
+	ica, err := ca.InitIntermediateCA(nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := d.store.SaveIntermediateCA(ica); err != nil {
+		t.Fatal(err)
+	}
+	write := func(t *testing.T, name string, data []byte) {
+		t.Helper()
+		if err := os.WriteFile(filepath.Join(d.store.baseDir, "ca", name), data, 0644); err != nil {
+			t.Fatal(err)
+		}
+	}
+	withKey := func(cert, key []byte) []byte { return append(bytes.Clone(cert), key...) }
+	check := func(t *testing.T, secret *KubernetesSecret, key string, want []byte) {
+		t.Helper()
+		if !bytes.Equal(secretPEM(t, secret, key), want) {
+			t.Errorf("%s differs from the expected PEM", key)
+		}
+	}
+
+	for name, file := range map[string][]byte{
+		"root clean":     ca.CertPEM,
+		"root key block": withKey(ca.CertPEM, ca.KeyPEM),
+	} {
+		t.Run(name, func(t *testing.T) {
+			write(t, "root.crt", file)
+			loaded, err := d.store.LoadCA(t.Context())
+			if err != nil {
+				t.Fatal(err)
+			}
+			secret, err := ExportCAToK8sSecret(loaded, "", "")
+			if err != nil {
+				t.Fatal(err)
+			}
+			check(t, secret, "tls.crt", ca.CertPEM)
+			check(t, secret, "tls.key", ca.KeyPEM)
+		})
+	}
+
+	chain := append(bytes.Clone(ica.CertPEM), ca.CertPEM...)
+	for name, files := range map[string]struct{ intermediate, root []byte }{
+		"clean":                  {ica.CertPEM, ca.CertPEM},
+		"intermediate key block": {withKey(ica.CertPEM, ica.KeyPEM), ca.CertPEM},
+		"root key block":         {ica.CertPEM, withKey(ca.CertPEM, ca.KeyPEM)},
+		"both key blocks":        {withKey(ica.CertPEM, ica.KeyPEM), withKey(ca.CertPEM, ca.KeyPEM)},
+		"no final newline":       {bytes.TrimSuffix(ica.CertPEM, []byte("\n")), ca.CertPEM},
+	} {
+		t.Run("intermediate export "+name, func(t *testing.T) {
+			write(t, "intermediate.crt", files.intermediate)
+			write(t, "root.crt", files.root)
+			loaded, err := d.store.LoadIntermediateCA(t.Context())
+			if err != nil {
+				t.Fatal(err)
+			}
+			secret, err := ExportIntermediateCAToK8sSecret(loaded, "", "")
+			if err != nil {
+				t.Fatal(err)
+			}
+			check(t, secret, "tls.crt", ica.CertPEM)
+			check(t, secret, "ca.crt", chain)
+			check(t, secret, "tls.key", ica.KeyPEM)
+		})
+	}
+}
+
+func TestExportCASecretsRefuseBadCertificate(t *testing.T) {
+	_, ca := renewFixture(t)
+	ica, err := ca.InitIntermediateCA(nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	// LoadCA refuses some of these files, so each row changes the loaded struct.
+	for input, good := range map[string][]byte{
+		"root":                ca.CertPEM,
+		"intermediate":        ica.CertPEM,
+		"intermediate's root": ica.RootCertPEM,
+	} {
+		block, _ := pem.Decode(good)
+		wrongLabel := pem.EncodeToMemory(&pem.Block{Type: "OTHER", Bytes: block.Bytes})
+		for name, bad := range map[string][]byte{
+			"empty":                   nil,
+			"wrong label":             wrongLabel,
+			"wrong label then a cert": append(bytes.Clone(wrongLabel), good...),
+			"invalid DER":             pem.EncodeToMemory(&pem.Block{Type: "CERTIFICATE", Bytes: []byte("x")}),
+			"key first":               append(bytes.Clone(ca.KeyPEM), good...),
+		} {
+			t.Run(input+" "+name, func(t *testing.T) {
+				var secret *KubernetesSecret
+				var err error
+				switch input {
+				case "root":
+					changed := *ca
+					changed.CertPEM = bad
+					secret, err = ExportCAToK8sSecret(&changed, "", "")
+				case "intermediate":
+					changed := *ica
+					changed.CertPEM = bad
+					secret, err = ExportIntermediateCAToK8sSecret(&changed, "", "")
+				default:
+					changed := *ica
+					changed.RootCertPEM = bad
+					secret, err = ExportIntermediateCAToK8sSecret(&changed, "", "")
+				}
+				if err == nil || secret != nil {
+					t.Errorf("secret = %v, error = %v, want no secret and an error", secret != nil, err)
+				}
+			})
+		}
 	}
 }
