@@ -38,6 +38,7 @@ func TestExportToK8sSecretChain(t *testing.T) {
 		{"missing", nil, cert.CertPEM, "false"},
 		{"stale", append(bytes.Clone(old.CertPEM), ca.CertPEM...), cert.CertPEM, "false"},
 		{"matching", matching, matching, "true"},
+		{"different PEM bytes", append([]byte("\n"), matching...), cert.CertPEM, "false"},
 		{"leaf only", cert.CertPEM, cert.CertPEM, "false"},
 		{"leaf and key", append(bytes.Clone(cert.CertPEM), cert.KeyPEM...), cert.CertPEM, "false"},
 		{"chain and key", append(bytes.Clone(matching), cert.KeyPEM...), matching, "true"},
@@ -69,6 +70,14 @@ func TestExportToK8sSecretChain(t *testing.T) {
 				t.Errorf("has-chain = %q, want %q", got, tt.hasChain)
 			}
 		})
+	}
+}
+
+func TestDeployPEMWithoutLeaf(t *testing.T) {
+	_, ca := renewFixture(t)
+	cert := IssuedCert{ChainPEM: ca.CertPEM}
+	if len(cert.DeployPEM()) != 0 {
+		t.Fatal("DeployPEM returned a chain without a host leaf")
 	}
 }
 
