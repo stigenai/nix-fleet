@@ -64,7 +64,7 @@ let
   # Keep plain paths bare to prevent an unnecessary pool unit restart.
   execArg =
     v: if builtins.match "[A-Za-z0-9,._+:@/-]+" v != null then v else escapeSystemdExecArg v;
-  disks = lib.types.listOf (lib.types.listOf (lib.types.strMatching "[^[:cntrl:]]*"));
+  disks = lib.types.listOf (lib.types.listOf (lib.types.strMatching "/[^[:cntrl:]]*[^[:cntrl:]/]"));
   arcBytes = toString (cfg.arcMaxGiB * 1024 * 1024 * 1024);
 
   hasLinstor = cfg.linstorMirrors != [ ];
