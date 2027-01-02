@@ -1077,6 +1077,8 @@ in
     }
   );
 
+  hyperscale-unit-fields = import ./hyperscale-unit-fields.nix { inherit lib mkCheck ubuntuConfig; };
+
   hyperscale-scratch-controller = mkCheck "hyperscale-scratch-controller" (
     let
       host = hostWith 0;
