@@ -137,3 +137,22 @@ func collectImports(t *testing.T) map[string]bool {
 	}
 	return imported
 }
+
+// nixfleet.environment is not a declared option. A module that sets it fails
+// evaluation, and no check here evaluates a module that nothing imports.
+func TestNoModuleSetsEnvironment(t *testing.T) {
+	paths, err := filepath.Glob(filepath.Join(repoRoot, "modules", "*.nix"))
+	if err != nil || len(paths) == 0 {
+		t.Fatalf("no modules found: %v", err)
+	}
+	for _, path := range paths {
+		body, err := os.ReadFile(path)
+		if err != nil {
+			t.Fatal(err)
+		}
+		// ponytail: finds the dotted form only, not nixfleet = { environment = ... }.
+		if strings.Contains(string(body), "nixfleet.environment") {
+			t.Errorf("%s sets nixfleet.environment, which is not a declared option", path)
+		}
+	}
+}
