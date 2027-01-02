@@ -33,7 +33,6 @@ var reachedByFlake = map[string]bool{"nix-config.nix": true}
 // docs describe as running.
 var knownUnimported = map[string]string{
 	"juicefs.nix": "paired with the `nixfleet juicefs` command and internal/juicefs",
-	"pki.nix":     "nothing reads nixfleet.pki; cert deployment is Go-side in internal/pki",
 	"base.nix":    "superseded by base-packages.nix, but `base` is an inventory role name",
 	"nginx.nix":   "`nginx` is an inventory role name in inventory/example.yaml",
 	"dns.nix":     "gti uses the nix-fleet-hosts modules/dns.nix, not this one",

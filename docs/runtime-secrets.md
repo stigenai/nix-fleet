@@ -42,15 +42,6 @@ listener remain unchanged for compatibility. Disabling provisioning neither
 revokes grants nor deletes accounts. Existing passwordless remote accounts need
 an explicit owner-managed migration; this change does not silently secure them.
 
-## Skipped PKI subcase
-
-F04's PKI subcase was not confirmed reachable against the current core module.
-Importing `modules/pki.nix` fails because `nixfleet.environment` is undeclared.
-After experimentally removing that blocker, the default-disabled rotation hook
-still emits the undeclared `nixfleet.hooks.pre-cert-reload` option. Enabled
-rotation also uses a unit schema incompatible with the core text-unit option.
-No PKI option, profile, or rotation changes are included in this fix.
-
 ## Pull-mode webhook
 
 Deploy a nixfleet binary containing `pull-mode webhook-signature` before opting
