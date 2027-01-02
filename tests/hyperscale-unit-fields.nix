@@ -86,6 +86,7 @@ mkCheck "hyperscale-unit-fields" (
     "scratch plain" = hasLine { scratchMirrors = mirror plain; } "${scratch} mirror ${plain} /dev/b";
     "linstor plain" = hasLine { linstorMirrors = mirror plain; } "${linstor} ${plain} /dev/b";
     "luks plain" = hasLine (encrypted plain) "${luks} ${plain} /dev/b";
+    "empty alone" = hasLine { scratchMirrors = mirror ""; } ''${scratch} mirror "" /dev/b'';
     "percent alone" = hasLine {
       scratchMirrors = mirror "/dev/a%";
     } ''${scratch} mirror "/dev/a%%" /dev/b'';
