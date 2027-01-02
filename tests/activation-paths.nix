@@ -27,7 +27,7 @@ pkgs.runCommand "check-activation-permissions" { nativeBuildInputs = [ pkgs.pyth
   import re
   p = Path('block')
   s = p.read_text()
-  s = re.sub(r'"/nix/store/[^"\n]+/fixture/managed"', '"$PWD/source"', s)
+  s = re.sub(r'/nix/store/[^\s"]+/fixture/managed', '"$PWD/source"', s)
   s = s.replace('/fixture/managed', str(Path('managed').resolve()))
   p.write_text(s)
   PY

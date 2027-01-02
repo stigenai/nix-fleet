@@ -394,6 +394,8 @@ in
 
   state-commit = import ./state-commit.nix { inherit lib pkgs mkNixFleetConfiguration; };
   systemd-unit-names = import ./systemd-unit-names.nix { inherit lib mkCheck ubuntuConfig; };
+  activation-names = import ./activation-names.nix { inherit lib mkCheck ubuntuConfig; };
+  activation-quoting = import ./activation-quoting.nix { inherit lib pkgs ubuntuConfig; };
 
   deployment-health = import ./deployment-health.nix { inherit lib pkgs; };
 
@@ -1272,18 +1274,19 @@ in
     # root:root. This is Step 4; it runs on every apply, not just when
     # dolt-server restarts.
     "the directories step chowns dataDir to dolt:dolt" =
-      hasSubstring doltActivation "chown dolt:dolt /srv/dolt";
+      hasSubstring doltActivation "chown -- dolt:dolt /srv/dolt";
 
-    "the directories step chmods dataDir to 0750" = hasSubstring doltActivation "chmod 0750 /srv/dolt";
+    "the directories step chmods dataDir to 0750" =
+      hasSubstring doltActivation "chmod -- 0750 /srv/dolt";
 
     "the directories step never leaves dataDir root:root" =
-      !(hasSubstring doltActivation "chown root:root /srv/dolt");
+      !(hasSubstring doltActivation "chown -- root:root /srv/dolt");
 
     # useradd for "dolt" must run before Step 4 chowns to it, or the chown
     # targets a user that does not exist yet.
     "the dolt user is created before dataDir is chowned to it" =
       occursBefore doltActivation "Creating user: dolt"
-        "chown dolt:dolt /srv/dolt";
+        "chown -- dolt:dolt /srv/dolt";
 
     # The service-start repair stays: it fixes ownership of subdirectories
     # dolt itself creates under dataDir (each dolt database), which Step 4's
@@ -1464,9 +1467,15 @@ in
         mkdir -p sys-age/secrets sys-ssh/secrets bin
         cat > bin/chown <<'EOF'
         #!/bin/sh
-        exit 0
+        echo "$*" >> "$OPERANDS/chown.log"
         EOF
-        chmod +x bin/chown
+        cat > bin/chmod <<'EOF'
+        #!/bin/sh
+        echo "$*" >> "$OPERANDS/chmod.log"
+        exec ${pkgs.coreutils}/bin/chmod "$@"
+        EOF
+        chmod +x bin/chown bin/chmod
+        export OPERANDS="$PWD"
 
         # Exercise age-key mode
         age-keygen -o key.txt 2>pub.txt
@@ -1519,6 +1528,11 @@ in
         test "$(stat -c '%a' "$PWD/run-ssh/node-key")" = "440"
         test "$(cat "$PWD/run-ssh/node-key")" = "ssh-derived-secret"
         test -z "$(find "$PWD/run-ssh" -name '.*' -print)"
+
+        # A mode or an owner from secrets.json is never an option.
+        grep -E '^-- 0400 ' chmod.log
+        grep -E '^-- 0440 ' chmod.log
+        test "$(grep -c -E '^-- root:root ' chown.log)" = 2
 
         touch "$out"
       '';
