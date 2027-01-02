@@ -78,8 +78,8 @@ let
           dir = dirOf path;
         in
         ''
-          mkdir -p $out${dir}
-          cp ${content} $out${path}
+          mkdir -p $out${escapeShellArg dir}
+          cp ${escapeShellArg "${content}"} $out${escapeShellArg path}
         ''
       ) cfg.files
     )}
@@ -178,7 +178,7 @@ let
 
     ${concatStringsSep "\n" (
       mapAttrsToList (name: secretCfg: ''
-        cp ${secretCfg.source} $out/${name}.age
+        cp ${escapeShellArg "${secretCfg.source}"} $out/${escapeShellArg "${name}.age"}
       '') cfg.secrets.items
     )}
   '';
@@ -192,6 +192,17 @@ let
       mode = secretCfg.mode;
       restartUnits = secretCfg.restartUnits;
     }) cfg.secrets.items
+  );
+
+  # Age identity file for the age-key mode. toString keeps a path literal out of
+  # the store.
+  ageKeyPath = toString (
+    if cfg.secrets.ageKeyPath != null then
+      cfg.secrets.ageKeyPath
+    else if cfg.ageKeyPath != null then
+      cfg.ageKeyPath
+    else
+      "/root/.config/age/key.txt"
   );
 
   # Pull mode configuration
@@ -622,16 +633,7 @@ let
     SECRETS_SRC_DIR="''${SYSTEM_LINK}/secrets"
     DEFAULT_SECRETS_DIR=${escapeShellArg (toString cfg.secrets.secretsDir)}
     DEFAULT_SSH_HOST_KEY=${escapeShellArg (toString cfg.secrets.sshHostKeyPath)}
-    DEFAULT_AGE_KEY=${
-      escapeShellArg (
-        if cfg.secrets.ageKeyPath != null then
-          toString cfg.secrets.ageKeyPath
-        else if cfg.ageKeyPath != null then
-          toString cfg.ageKeyPath
-        else
-          "/root/.config/age/key.txt"
-      )
-    }
+    DEFAULT_AGE_KEY=${escapeShellArg ageKeyPath}
     SECRETS_DIR="''${NIXFLEET_SECRETS_DIR:-$DEFAULT_SECRETS_DIR}"
     SECRETS_MODE=${escapeShellArg cfg.secrets.mode}
     SSH_HOST_KEY="''${NIXFLEET_SSH_HOST_KEY:-$DEFAULT_SSH_HOST_KEY}"
@@ -818,13 +820,14 @@ let
         let
           uidArg = if userCfg.uid != null then "--uid ${toString userCfg.uid}" else "";
           systemArg = if userCfg.system then "--system" else "";
-          homeArg = if userCfg.home != null then "--home-dir ${userCfg.home}" else "";
+          homeArg = if userCfg.home != null then "--home-dir ${escapeShellArg userCfg.home}" else "";
           createHomeArg = if userCfg.createHome then "--create-home" else "";
-          shellArg = if userCfg.shell != null then "--shell ${userCfg.shell}" else "";
+          shellArg = if userCfg.shell != null then "--shell ${escapeShellArg userCfg.shell}" else "";
           groupArg = "--gid ${userCfg.group}";
           extraGroupsArg =
             if userCfg.extraGroups != [ ] then "--groups ${concatStringsSep "," userCfg.extraGroups}" else "";
-          commentArg = if userCfg.description != "" then "--comment '${userCfg.description}'" else "";
+          commentArg =
+            if userCfg.description != "" then "--comment ${escapeShellArg userCfg.description}" else "";
         in
         ''
           if ! id "${name}" > /dev/null 2>&1; then
@@ -872,7 +875,7 @@ let
 
     # Step 5: Decrypt and deploy secrets
     log "Deploying secrets..."
-    SECRETS_DIR="${cfg.secrets.secretsDir}"
+    SECRETS_DIR=${escapeShellArg (toString cfg.secrets.secretsDir)}
     CHANGED_SECRETS=""
 
     # Create secrets directory.
@@ -897,7 +900,7 @@ let
 
     case "$SECRETS_MODE" in
       ssh-host-key)
-        SSH_HOST_KEY="${cfg.secrets.sshHostKeyPath}"
+        SSH_HOST_KEY=${escapeShellArg (toString cfg.secrets.sshHostKeyPath)}
         if [ -f "$SSH_HOST_KEY" ]; then
           log "  Using SSH host key for decryption: $SSH_HOST_KEY"
           # Convert SSH key to age identity (stored in temp file, deleted after use)
@@ -913,14 +916,7 @@ let
         fi
         ;;
       age-key)
-        AGE_KEY="${
-          if cfg.secrets.ageKeyPath != null then
-            cfg.secrets.ageKeyPath
-          else if cfg.ageKeyPath != null then
-            cfg.ageKeyPath
-          else
-            "/root/.config/age/key.txt"
-        }"
+        AGE_KEY=${escapeShellArg ageKeyPath}
         if [ -f "$AGE_KEY" ]; then
           log "  Using age key for decryption: $AGE_KEY"
           AGE_IDENTITY_FILE="$AGE_KEY"
@@ -937,8 +933,9 @@ let
     if [ "$DECRYPT_READY" = "true" ]; then
       ${concatStringsSep "\n" (
         mapAttrsToList (name: secretCfg: ''
-          SECRET_SRC="${secretsPayload}/${name}.age"
-          SECRET_DST="${secretCfg.path}"
+          SECRET_NAME=${escapeShellArg name}
+          SECRET_SRC="${secretsPayload}/$SECRET_NAME.age"
+          SECRET_DST=${escapeShellArg secretCfg.path}
 
           if [ -f "$SECRET_SRC" ]; then
             # Create parent directory if needed
@@ -949,16 +946,16 @@ let
             if ${pkgs.age}/bin/age -d -i "$AGE_IDENTITY_FILE" -o "$TEMP_SECRET" "$SECRET_SRC" 2>/dev/null; then
               # Check if secret changed
               if ! cmp -s "$TEMP_SECRET" "$SECRET_DST" 2>/dev/null; then
-                log "  Updating secret: ${name}"
+                log "  Updating secret: $SECRET_NAME"
                 mv "$TEMP_SECRET" "$SECRET_DST"
-                chmod ${secretCfg.mode} "$SECRET_DST"
-                chown ${secretCfg.owner}:${secretCfg.group} "$SECRET_DST"
-                CHANGED_SECRETS="$CHANGED_SECRETS ${name}"
+                chmod ${escapeShellArg secretCfg.mode} "$SECRET_DST"
+                chown ${escapeShellArg "${secretCfg.owner}:${secretCfg.group}"} "$SECRET_DST"
+                CHANGED_SECRETS="$CHANGED_SECRETS $SECRET_NAME"
               else
                 rm -f "$TEMP_SECRET"
               fi
             else
-              log "  Warning: Failed to decrypt secret ${name}"
+              log "  Warning: Failed to decrypt secret $SECRET_NAME"
               rm -f "$TEMP_SECRET"
             fi
           fi
@@ -980,13 +977,13 @@ let
       mapAttrsToList (
         path: fileCfg:
         let
-          stagedPath = "${etcPayload}${path}";
+          stagedPath = escapeShellArg "${etcPayload}${path}";
         in
         ''
-          if [ -f "${stagedPath}" ]; then
+          if [ -f ${stagedPath} ]; then
             ${optionalString cfg.safeActivationPaths "nixfleet_check_path ${escapeShellArg path}"}
             # Check if file changed
-            if ! cmp -s "${stagedPath}" ${escapeShellArg path} 2>/dev/null; then
+            if ! cmp -s ${stagedPath} ${escapeShellArg path} 2>/dev/null; then
               log ${escapeShellArg "  Updating: ${path}"}
               ${
                 if cfg.safeActivationPaths then
@@ -994,7 +991,7 @@ let
                 else
                   "mkdir -p ${escapeShellArg (dirOf path)}"
               }
-              cp "${stagedPath}" ${escapeShellArg path}
+              cp ${stagedPath} ${escapeShellArg path}
               CHANGED_FILES+=" "${escapeShellArg path}
             fi
             # Ownership and mode can change without changing file contents.
@@ -1104,7 +1101,7 @@ let
         path: fileCfg:
         concatStringsSep "\n" (
           map (unit: ''
-            if echo "$CHANGED_FILES" | grep -q "${path}"; then
+            if echo "$CHANGED_FILES" | grep -qF -- ${escapeShellArg path}; then
               if ! echo "$UNITS_TO_RESTART" | grep -q "${unit}"; then
                 UNITS_TO_RESTART="$UNITS_TO_RESTART ${unit}"
               fi
@@ -1120,7 +1117,7 @@ let
         name: secretCfg:
         concatStringsSep "\n" (
           map (unit: ''
-            if echo "$CHANGED_SECRETS" | grep -q "${name}"; then
+            if echo "$CHANGED_SECRETS" | grep -qF -- ${escapeShellArg name}; then
               if ! echo "$UNITS_TO_RESTART" | grep -q "${unit}"; then
                 UNITS_TO_RESTART="$UNITS_TO_RESTART ${unit}"
               fi
