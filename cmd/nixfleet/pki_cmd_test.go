@@ -2127,6 +2127,54 @@ func TestPKIInitFailedEncryption(t *testing.T) {
 	}
 }
 
+func TestPKIInitFailedSave(t *testing.T) {
+	for _, tc := range []struct {
+		name     string
+		age      string // body of a fake age that replaces the pkiDir one
+		readOnly bool   // ca/ refuses new entries
+		want     string
+	}{
+		{name: "no staging directory", readOnly: true, want: "create CA staging directory"},
+		{name: "no staged key", age: "exit 0", want: "set CA key permissions"},
+		{
+			name: "no staged certificate",
+			age:  `for last; do :; done; cat > "$last" && mkdir "${last%/*}/root.crt"`,
+			want: "writing CA certificate",
+		},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			dir := pkiDir(t)
+			before := fileTree(t, dir)
+			// An unchecked staging error makes the paths relative.
+			t.Chdir(t.TempDir())
+			if tc.age != "" {
+				bin := t.TempDir()
+				if err := os.WriteFile(filepath.Join(bin, "age"), []byte("#!/bin/sh\n"+tc.age+"\n"), 0700); err != nil {
+					t.Fatal(err)
+				}
+				t.Setenv("PATH", bin+string(os.PathListSeparator)+os.Getenv("PATH"))
+			}
+			if tc.readOnly {
+				if os.Geteuid() == 0 {
+					t.Skip("root ignores directory permissions")
+				}
+				ca := filepath.Join(dir, "ca")
+				if err := os.Chmod(ca, 0555); err != nil {
+					t.Fatal(err)
+				}
+				t.Cleanup(func() { _ = os.Chmod(ca, 0755) })
+			}
+			out, err := runCLI(t, "pki", "init", "--force", "--recipient", "age1x", "--pki-dir", dir)
+			if err == nil || !strings.Contains(err.Error(), tc.want) {
+				t.Errorf("error = %v, want %q\n%s", err, tc.want, out)
+			}
+			if got := fileTree(t, dir); !maps.Equal(got, before) {
+				t.Errorf("failed init changed the PKI directory: %v", slices.Sorted(maps.Keys(got)))
+			}
+		})
+	}
+}
+
 func TestPKIInitForce(t *testing.T) {
 	force := func(t *testing.T, dir string) error {
 		t.Helper()
