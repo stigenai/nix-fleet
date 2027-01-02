@@ -364,8 +364,10 @@ func (s *Server) handleListHosts(w http.ResponseWriter, r *http.Request) {
 			hostData["online"] = true
 
 			// Get host state
-			hostState, _ := s.stateMgr.ReadState(ctx, client)
-			if hostState != nil {
+			hostState, err := s.stateMgr.ReadState(ctx, client)
+			if err != nil {
+				hostData["state_error"] = logStateError("API: list hosts "+h.Name, "failed to read state: "+err.Error())
+			} else if hostState != nil {
 				hostData["drift_detected"] = hostState.DriftDetected
 				hostData["last_apply"] = hostState.LastApply
 				hostData["last_drift_check"] = hostState.LastDriftCheck
@@ -415,7 +417,7 @@ func (s *Server) handleGetHost(w http.ResponseWriter, r *http.Request) {
 	}
 
 	// Get state
-	hostState, _ := s.stateMgr.ReadState(ctx, client)
+	hostState, stateErr := s.stateMgr.ReadState(ctx, client)
 
 	// Get current generation
 	gen, storePath, _ := s.deployer.GetCurrentGeneration(ctx, client, host.Base)
@@ -456,7 +458,9 @@ func (s *Server) handleGetHost(w http.ResponseWriter, r *http.Request) {
 	}
 
 	// Only include non-empty state fields
-	if hostState != nil {
+	if stateErr != nil {
+		result["state_error"] = logStateError("API: host detail "+host.Name, "failed to read state: "+stateErr.Error())
+	} else if hostState != nil {
 		stateData := make(map[string]any)
 		if hostState.CurrentGeneration > 0 {
 			stateData["generation"] = hostState.CurrentGeneration
@@ -601,14 +605,16 @@ func (s *Server) handleDriftStatus(w http.ResponseWriter, r *http.Request) {
 			continue
 		}
 
-		hostState, _ := s.stateMgr.ReadState(ctx, client)
+		hostState, err := s.stateMgr.ReadState(ctx, client)
 
 		result := map[string]any{
 			"host":   host.Name,
 			"online": true,
 		}
 
-		if hostState != nil {
+		if err != nil {
+			result["state_error"] = logStateError("API: drift status "+host.Name, "failed to read state: "+err.Error())
+		} else if hostState != nil {
 			result["drift_detected"] = hostState.DriftDetected
 			result["drift_files"] = hostState.DriftFiles
 			result["last_check"] = hostState.LastDriftCheck
@@ -786,8 +792,10 @@ func (s *Server) handlePlan(w http.ResponseWriter, r *http.Request) {
 			result["status"] = "unreachable"
 			result["connection_error"] = err.Error()
 		} else {
-			hostState, _ := s.stateMgr.ReadState(ctx, client)
-			if hostState != nil && (hostState.DeploymentID != "" || hostState.ManifestHash != "") {
+			hostState, err := s.stateMgr.ReadState(ctx, client)
+			if err != nil {
+				result["state_error"] = logStateError("API: plan "+host.Name, "failed to read state: "+err.Error())
+			} else if hostState != nil && (hostState.DeploymentID != "" || hostState.ManifestHash != "") {
 				if hostState.MatchesDeployment(closure.StorePath, closure.ManifestHash) {
 					result["status"] = "up_to_date"
 				} else {
@@ -834,8 +842,10 @@ func (s *Server) handlePlanHost(w http.ResponseWriter, r *http.Request) {
 	if err != nil {
 		result["status"] = "unreachable"
 	} else {
-		hostState, _ := s.stateMgr.ReadState(ctx, client)
-		if hostState != nil && (hostState.DeploymentID != "" || hostState.ManifestHash != "") {
+		hostState, err := s.stateMgr.ReadState(ctx, client)
+		if err != nil {
+			result["state_error"] = logStateError("API: host plan "+host.Name, "failed to read state: "+err.Error())
+		} else if hostState != nil && (hostState.DeploymentID != "" || hostState.ManifestHash != "") {
 			if hostState.MatchesDeployment(closure.StorePath, closure.ManifestHash) {
 				result["status"] = "up_to_date"
 			} else {

@@ -7,14 +7,163 @@ import (
 	"net/http"
 	"net/http/httptest"
 	"os"
+	"path/filepath"
 	"slices"
 	"strings"
 	"testing"
 
+	"github.com/nixfleet/nixfleet/internal/nix"
 	"github.com/nixfleet/nixfleet/internal/state"
 )
 
 const managedState = `{"managed_files":{"/etc/a":{"hash":"h","mode":"644","owner":"root","group":"root"}}}`
+
+func TestGETStateRead(t *testing.T) {
+	const readError = "failed to read state: reading state failed"
+	dir := t.TempDir()
+	err := os.WriteFile(filepath.Join(dir, "nix"), []byte(`#!/bin/sh
+case "$1" in
+build) printf '%s\n' /nix/store/test ;;
+path-info) printf '%s\n' '[{"narHash":"match","closureSize":42}]' ;;
+*) exit 1 ;;
+esac
+`), 0700)
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Setenv("PATH", dir+string(os.PathListSeparator)+os.Getenv("PATH"))
+	evaluator, err := nix.NewEvaluator(dir)
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	for _, tc := range []struct {
+		name, doc, status string
+	}{
+		{"read", "", ""},
+		{"empty", "{}", "new_deployment"},
+		{"valid/match", `{"manifest_hash":"match","drift_detected":true}`, "up_to_date"},
+		{"valid/change", `{"manifest_hash":"old","store_path":"/nix/store/old","drift_detected":true}`, "changes_pending"},
+		{"offline", "", "unreachable"},
+	} {
+		for _, route := range []struct {
+			path, operation, identity string
+			stateKeys                 []string
+		}{
+			{"hosts", "list hosts", "name", []string{"drift_detected", "healthy", "last_apply", "last_drift_check", "generation"}},
+			{"hosts/web1", "host detail", "name", []string{"state"}},
+			{"drift", "drift status", "host", []string{"drift_detected", "drift_files", "last_check"}},
+			{"plan", "plan", "host", []string{"status", "current_hash", "current_path"}},
+			{"plan/web1", "host plan", "host", []string{"status", "current_hash", "current_path"}},
+		} {
+			t.Run(tc.name+"/"+route.path, func(t *testing.T) {
+				ts := newTestServer(t)
+				ts.evaluator = evaluator
+				if tc.name == "offline" {
+					ts.pool = &offlinePool{}
+				} else {
+					stateHost(t, ts, tc.doc, tc.name)
+				}
+				buf := captureLog(t)
+				rec := httptest.NewRecorder()
+				ts.mux.ServeHTTP(rec, httptest.NewRequest("GET", "/api/"+route.path, nil))
+				var reply any
+				if err := json.Unmarshal(rec.Body.Bytes(), &reply); err != nil || rec.Code != http.StatusOK {
+					t.Fatalf("status %d, err %v: %s", rec.Code, err, rec.Body)
+				}
+				if route.path == "hosts" {
+					reply = reply.(map[string]any)["hosts"]
+				}
+				if entries, ok := reply.([]any); ok {
+					reply = nil
+					for _, item := range entries {
+						if item.(map[string]any)[route.identity] == "web1" {
+							reply = item
+							break
+						}
+					}
+				}
+				got, ok := reply.(map[string]any)
+				if !ok || got[route.identity] != "web1" {
+					t.Fatalf("no web1 entry: %s", rec.Body)
+				}
+				want := map[string]any{}
+				absent := []string{"state_error"}
+				plan := strings.HasPrefix(route.path, "plan")
+				if plan {
+					want["store_path"], want["manifest_hash"] = "/nix/store/test", "match"
+					if route.path == "plan/web1" {
+						want["closure_size"] = float64(42)
+					}
+				} else {
+					want["online"] = tc.name != "offline"
+				}
+				switch tc.name {
+				case "read":
+					want["state_error"] = readError
+					absent = route.stateKeys
+					line := "API: " + route.operation + " web1 - " + readError + "\n"
+					if strings.Count(buf.String(), line) != 1 || strings.Count(buf.String(), readError) != 1 ||
+						strings.Contains(buf.String(), "denied") || strings.Contains(rec.Body.String(), "denied") {
+						t.Errorf("want one clean state failure, log: %s", buf.String())
+					}
+					if route.path == "hosts/web1" {
+						for _, key := range []string{"generation", "store_path", "reboot", "pull_mode"} {
+							if _, ok := got[key]; !ok {
+								t.Errorf("missing %s", key)
+							}
+						}
+					}
+				case "offline":
+					if !plan {
+						want["error"] = "offline test pool"
+					} else if route.path == "plan" {
+						want["connection_error"] = "offline test pool"
+					}
+				default:
+					valid := tc.name != "empty"
+					switch route.path {
+					case "hosts", "drift":
+						want["drift_detected"] = valid
+						if route.path == "hosts" {
+							want["healthy"] = !valid
+						}
+					case "hosts/web1":
+						if valid {
+							if nested, ok := got["state"].(map[string]any); !ok || nested["drift_detected"] != true {
+								t.Errorf("missing nested drift: %v", got)
+							}
+						} else {
+							absent = append(absent, "state")
+						}
+					}
+				}
+				if plan && tc.status != "" {
+					want["status"] = tc.status
+				}
+				if plan && tc.status == "changes_pending" {
+					want["current_hash"] = "old"
+					if route.path == "plan/web1" {
+						want["current_path"] = "/nix/store/old"
+					}
+				}
+				if tc.name != "read" && strings.Contains(buf.String(), readError) {
+					t.Errorf("unexpected state failure: %s", buf.String())
+				}
+				for key, value := range want {
+					if got[key] != value {
+						t.Errorf("%s = %v, want %v", key, got[key], value)
+					}
+				}
+				for _, key := range absent {
+					if _, ok := got[key]; ok {
+						t.Errorf("unexpected %s: %v", key, got[key])
+					}
+				}
+			})
+		}
+	}
+}
 
 // stateHost fakes web1 with the state doc. fail is "save", "read" or "".
 func stateHost(t *testing.T, ts *TestServer, doc, fail string) func() []string {
