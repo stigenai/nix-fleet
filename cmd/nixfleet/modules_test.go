@@ -33,7 +33,6 @@ var reachedByFlake = map[string]bool{"nix-config.nix": true}
 // docs describe as running.
 var knownUnimported = map[string]string{
 	"juicefs.nix": "paired with the `nixfleet juicefs` command and internal/juicefs",
-	"pki.nix":     "nothing reads nixfleet.pki; cert deployment is Go-side in internal/pki",
 	"base.nix":    "superseded by base-packages.nix, but `base` is an inventory role name",
 	"nginx.nix":   "`nginx` is an inventory role name in inventory/example.yaml",
 	"dns.nix":     "gti uses the nix-fleet-hosts modules/dns.nix, not this one",
@@ -137,4 +136,27 @@ func collectImports(t *testing.T) map[string]bool {
 		}
 	}
 	return imported
+}
+
+// nixfleet.environment is not a declared option. A module that sets it fails
+// evaluation, and no check here evaluates a module that nothing imports.
+func TestNoModuleSetsEnvironment(t *testing.T) {
+	modulesDir := filepath.Join(repoRoot, "modules")
+	if _, err := os.Stat(modulesDir); os.IsNotExist(err) {
+		t.Skip("no modules/ at repo root; running outside a full checkout")
+	}
+	paths, err := filepath.Glob(filepath.Join(modulesDir, "*.nix"))
+	if err != nil || len(paths) == 0 {
+		t.Fatalf("no modules found: %v", err)
+	}
+	for _, path := range paths {
+		body, err := os.ReadFile(path)
+		if err != nil {
+			t.Fatal(err)
+		}
+		// ponytail: finds the dotted form only, not nixfleet = { environment = ... }.
+		if strings.Contains(string(body), "nixfleet.environment") {
+			t.Errorf("%s sets nixfleet.environment, which is not a declared option", path)
+		}
+	}
 }
