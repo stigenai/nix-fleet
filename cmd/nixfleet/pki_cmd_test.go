@@ -1018,7 +1018,7 @@ func TestPKIServeIssuer(t *testing.T) {
 		intermediate bool
 		damage       func(*testing.T, string)
 	}{
-		{"no issuer key", "CA not initialized", false, remove("root.key.age")},
+		{"no issuer key", "loading CA", false, remove("root.key.age")},
 		{"no intermediate key", "loading intermediate CA", true, remove("intermediate.key.age")},
 		{"no intermediate certificate", "loading intermediate CA", true, remove("intermediate.crt")},
 		{"bad intermediate key", "loading intermediate CA", true, garbage("intermediate.key.age")},
