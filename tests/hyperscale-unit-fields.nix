@@ -1,11 +1,19 @@
-{ lib, mkCheck, ubuntuConfig }:
+{
+  lib,
+  mkCheck,
+  ubuntuConfig,
+}:
 let
   render =
     settings:
     (ubuntuConfig [
       ../modules/hyperscale.nix
       ../modules/k0s.nix
-      { nixfleet.modules.hyperscale = { enable = true; } // settings; }
+      {
+        nixfleet.modules.hyperscale = {
+          enable = true;
+        } // settings;
+      }
     ]).systemd.units."nixfleet-hyperscale-zpool.service".text;
   rows =
     field: accepted: values:
@@ -13,8 +21,16 @@ let
       lib.imap0 (index: disk: {
         name = "${field} accepted ${lib.boolToString accepted} row ${toString index}";
         value =
-          (builtins.tryEval (builtins.deepSeq (render { ${field} = [ [ "/dev/b" disk ] ]; }) true)).success
-          == accepted;
+          (builtins.tryEval (
+            builtins.deepSeq (render {
+              ${field} = [
+                [
+                  "/dev/b"
+                  disk
+                ]
+              ];
+            }) true
+          )).success == accepted;
       }) values
     );
   hostile = ''/dev/a b/%h$X/it's"q\;x'';
@@ -34,7 +50,12 @@ let
     (builtins.fromJSON ''"\u0001"'')
     (builtins.fromJSON ''"\u007f"'')
   ];
-  mirror = disk: [ [ disk "/dev/b" ] ];
+  mirror = disk: [
+    [
+      disk
+      "/dev/b"
+    ]
+  ];
   hasLine = settings: line: lib.elem line (lib.splitString "\n" (render settings));
   pool = "ExecStart=/usr/local/bin/nixfleet-hyperscale-zpool";
   luks = "ExecStart=/usr/local/bin/nixfleet-hyperscale-luks";
@@ -51,15 +72,21 @@ mkCheck "hyperscale-unit-fields" (
   // rows "linstorMirrors" true valid
   // rows "linstorMirrors" false invalid
   // {
-    "scratch literal" = hasLine { scratchMirrors = mirror hostile; } "${scratch} mirror ${escaped} /dev/b";
+    "scratch literal" = hasLine {
+      scratchMirrors = mirror hostile;
+    } "${scratch} mirror ${escaped} /dev/b";
     "linstor literal" = hasLine { linstorMirrors = mirror hostile; } "${linstor} ${escaped} /dev/b";
     "luks literal" = hasLine (encrypted hostile) "${luks} ${escaped} /dev/b";
-    "mapped literal" = hasLine (encrypted hostile) ''${linstor} "/dev/mapper/linstor-it's\"q\\;x" /dev/mapper/linstor-b'';
-    "mapped expansions" = hasLine (encrypted "/dev/a%h$X") ''${linstor} "/dev/mapper/linstor-a%%h$$X" /dev/mapper/linstor-b'';
+    "mapped literal" =
+      hasLine (encrypted hostile) ''${linstor} "/dev/mapper/linstor-it's\"q\\;x" /dev/mapper/linstor-b'';
+    "mapped expansions" =
+      hasLine (encrypted "/dev/a%h$X") ''${linstor} "/dev/mapper/linstor-a%%h$$X" /dev/mapper/linstor-b'';
     "scratch single disk" = hasLine { scratchMirrors = [ [ hostile ] ]; } "${scratch} ${escaped}";
     "scratch plain" = hasLine { scratchMirrors = mirror plain; } "${scratch} mirror ${plain} /dev/b";
     "linstor plain" = hasLine { linstorMirrors = mirror plain; } "${linstor} ${plain} /dev/b";
     "luks plain" = hasLine (encrypted plain) "${luks} ${plain} /dev/b";
-    "percent alone" = hasLine { scratchMirrors = mirror "/dev/a%"; } ''${scratch} mirror "/dev/a%%" /dev/b'';
+    "percent alone" = hasLine {
+      scratchMirrors = mirror "/dev/a%";
+    } ''${scratch} mirror "/dev/a%%" /dev/b'';
   }
 )
