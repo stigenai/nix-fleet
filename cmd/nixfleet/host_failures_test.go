@@ -509,6 +509,7 @@ esac
 		ok   string // the result of h1
 	}{
 		{"Plan", []string{"plan"}, nil, nil, "broken", `Host: broken .*\n  ERROR: nix build failed`, `Host: h1 .*\n  Status: NEW DEPLOYMENT`},
+		{"Plan/unreachable", []string{"plan"}, nil, nil, "bad", `Host: bad .*\n  ERROR: bad: .*refused`, `Host: h1 .*\n  Status: NEW DEPLOYMENT`},
 		{"Plan/read", []string{"plan"}, nil, [][2]string{{state, failReply}}, "sick", `Host: sick .*\n  ERROR: .*reading state`, `Host: h1 .*\n  Status: NEW DEPLOYMENT`},
 		{"Status", []string{"status"}, nil, nil, "bad", `(?m)^bad .*connection failed$`, `(?m)^h1 +ubuntu +127\.0\.0\.1 +no `},
 		{"Status/all", []string{"status", "--all"}, nil, nil, "bad", `(?m)^bad .*connection failed$`, `(?m)^h1 +ubuntu +127\.0\.0\.1 +no +- `},
@@ -542,7 +543,7 @@ esac
 	}
 
 	t.Run("Plan/summary", func(t *testing.T) {
-		out, _ := run(t, []string{"sick", "h1"}, nil, [][2]string{{state, failReply}}, "plan")
+		out, _ := run(t, []string{"bad", "sick", "h1"}, nil, [][2]string{{state, failReply}}, "plan")
 		if strings.Count(out, "Status: NEW DEPLOYMENT") != 1 || !strings.Contains(out, "Summary: 1 with changes, 0 up-to-date\nRun 'nixfleet apply'") {
 			t.Fatalf("summary:\n%s", out)
 		}
@@ -555,6 +556,7 @@ esac
 			sick  [][2]string
 		}{
 			{[]string{"plan"}, []string{"broken", "broken2"}, nil},
+			{[]string{"plan"}, []string{"bad", "sick"}, [][2]string{{state, failReply}}},
 			{[]string{"status"}, []string{"bad", "sick"}, [][2]string{{state, failReply}}},
 			{[]string{"drift", "status"}, []string{"bad", "sick"}, [][2]string{{state, dropReply}}},
 			{[]string{"reboot", "status"}, []string{"bad", "sick"}, [][2]string{{probe, dropReply}}},
