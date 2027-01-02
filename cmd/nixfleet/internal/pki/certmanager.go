@@ -22,6 +22,7 @@ import (
 	"net"
 	"net/http"
 	"os"
+	"slices"
 	"strconv"
 	"strings"
 	"time"
@@ -496,6 +497,15 @@ func ExportToK8sSecret(cert *IssuedCert, caCert []byte, namespace, secretName st
 	return secret, nil
 }
 
+// checkedCertificatePEM returns the valid certificate blocks of a bundle.
+// It refuses a bundle that does not start with a valid certificate.
+func checkedCertificatePEM(bundle []byte) ([]byte, error) {
+	if _, err := ParseCertInfo(bundle); err != nil {
+		return nil, err
+	}
+	return certificatePEM(bundle), nil
+}
+
 // ExportCAToK8sSecret exports the CA certificate as a Kubernetes secret
 // This can be used with cert-manager's CA issuer
 func ExportCAToK8sSecret(ca *CA, namespace, secretName string) (*KubernetesSecret, error) {
@@ -504,6 +514,11 @@ func ExportCAToK8sSecret(ca *CA, namespace, secretName string) (*KubernetesSecre
 	}
 	if secretName == "" {
 		secretName = "nixfleet-ca"
+	}
+
+	certData, err := checkedCertificatePEM(ca.CertPEM)
+	if err != nil {
+		return nil, fmt.Errorf("checking root CA certificate: %w", err)
 	}
 
 	secret := &KubernetesSecret{
@@ -522,7 +537,7 @@ func ExportCAToK8sSecret(ca *CA, namespace, secretName string) (*KubernetesSecre
 			},
 		},
 		Data: map[string]string{
-			"tls.crt": base64.StdEncoding.EncodeToString(ca.CertPEM),
+			"tls.crt": base64.StdEncoding.EncodeToString(certData),
 			"tls.key": base64.StdEncoding.EncodeToString(ca.KeyPEM),
 		},
 	}
@@ -538,6 +553,16 @@ func ExportIntermediateCAToK8sSecret(ica *IntermediateCA, namespace, secretName 
 	}
 	if secretName == "" {
 		secretName = "nixfleet-ca"
+	}
+
+	certData, err := checkedCertificatePEM(ica.CertPEM)
+	if err != nil {
+		return nil, fmt.Errorf("checking intermediate CA certificate: %w", err)
+	}
+	// ChainPEM is a raw join of two files, so build the chain from the checked parts.
+	rootData, err := checkedCertificatePEM(ica.RootCertPEM)
+	if err != nil {
+		return nil, fmt.Errorf("checking root CA certificate: %w", err)
 	}
 
 	secret := &KubernetesSecret{
@@ -557,9 +582,9 @@ func ExportIntermediateCAToK8sSecret(ica *IntermediateCA, namespace, secretName 
 			},
 		},
 		Data: map[string]string{
-			"tls.crt": base64.StdEncoding.EncodeToString(ica.CertPEM),
+			"tls.crt": base64.StdEncoding.EncodeToString(certData),
 			"tls.key": base64.StdEncoding.EncodeToString(ica.KeyPEM),
-			"ca.crt":  base64.StdEncoding.EncodeToString(ica.ChainPEM), // Full chain for trust
+			"ca.crt":  base64.StdEncoding.EncodeToString(slices.Concat(certData, rootData)), // Full chain for trust
 		},
 	}
 
