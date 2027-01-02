@@ -4141,6 +4141,9 @@ This generates:
 The CA certificate will be deployed to all hosts to establish trust.
 The private key is encrypted and only used to sign host certificates.
 
+If ca/root.crt or ca/root.key.age exists, this command refuses to run.
+--force replaces the root CA.
+
 You can use a config file instead of CLI flags:
   nixfleet pki init --config secrets/pki.yaml`,
 		RunE: func(cmd *cobra.Command, args []string) error {
@@ -4184,7 +4187,7 @@ You can use a config file instead of CLI flags:
 
 			// Check if CA already exists
 			if store.CAExists() && !force {
-				return fmt.Errorf("CA already exists at %s. Use --force to overwrite", pkiDir)
+				return fmt.Errorf("CA already exists at %s. Restore any missing CA file from a backup. Use --force only to replace the CA", pkiDir)
 			}
 
 			if len(recipients) == 0 {

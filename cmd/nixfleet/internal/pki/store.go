@@ -31,27 +31,14 @@ func NewStore(baseDir string, recipients, identities []string) *Store {
 	}
 }
 
-// CAExists checks if a CA has been initialized.
-// Returns true if:
-// 1. Both root.crt and root.key.age exist (full root CA), OR
-// 2. root.crt exists AND intermediate CA exists (root key offline, using intermediate for signing)
+// CAExists reports if a root CA exists: ca/root.crt or ca/root.key.age is
+// present. It fails closed: a dangling link or a stat error also counts.
 func (s *Store) CAExists() bool {
-	caCertPath := filepath.Join(s.baseDir, "ca", "root.crt")
-	caKeyPath := filepath.Join(s.baseDir, "ca", "root.key.age")
-
-	_, certErr := os.Stat(caCertPath)
-	_, keyErr := os.Stat(caKeyPath)
-
-	// Full root CA available
-	if certErr == nil && keyErr == nil {
-		return true
+	for _, name := range []string{"root.crt", "root.key.age"} {
+		if _, err := os.Lstat(filepath.Join(s.baseDir, "ca", name)); !os.IsNotExist(err) {
+			return true
+		}
 	}
-
-	// Root cert exists but key is offline - check if intermediate CA is available
-	if certErr == nil && s.IntermediateCAExists() {
-		return true
-	}
-
 	return false
 }
 
