@@ -12,7 +12,8 @@ let
       {
         nixfleet.modules.hyperscale = {
           enable = true;
-        } // settings;
+        }
+        // settings;
       }
     ]).systemd.units."nixfleet-hyperscale-zpool.service".text;
   rows =
@@ -88,5 +89,23 @@ mkCheck "hyperscale-unit-fields" (
     "percent alone" = hasLine {
       scratchMirrors = mirror "/dev/a%";
     } ''${scratch} mirror "/dev/a%%" /dev/b'';
+    "dollar alone" = hasLine {
+      scratchMirrors = mirror "/dev/a$X";
+    } ''${scratch} mirror "/dev/a$$X" /dev/b'';
+    "space alone" = hasLine {
+      scratchMirrors = mirror "/dev/a b";
+    } ''${scratch} mirror "/dev/a b" /dev/b'';
+    "backslash alone" = hasLine {
+      scratchMirrors = mirror ''/dev/a\b'';
+    } ''${scratch} mirror "/dev/a\\b" /dev/b'';
+    "single quote alone" = hasLine {
+      scratchMirrors = mirror "/dev/a'b";
+    } ''${scratch} mirror "/dev/a'b" /dev/b'';
+    "double quote alone" = hasLine {
+      scratchMirrors = mirror "/dev/a\"b";
+    } ''${scratch} mirror "/dev/a\"b" /dev/b'';
+    "semicolon alone" = hasLine {
+      scratchMirrors = mirror "/dev/a;b";
+    } ''${scratch} mirror "/dev/a;b" /dev/b'';
   }
 )
