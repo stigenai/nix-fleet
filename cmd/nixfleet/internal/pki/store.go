@@ -55,25 +55,39 @@ func (s *Store) CAExists() bool {
 	return false
 }
 
-// SaveCA saves the CA certificate and encrypted private key
+// SaveCA saves the CA certificate and encrypted private key. A failed
+// encryption changes no CA file.
 func (s *Store) SaveCA(ca *CA) error {
 	caDir := filepath.Join(s.baseDir, "ca")
 	if err := os.MkdirAll(caDir, 0755); err != nil {
 		return fmt.Errorf("creating CA directory: %w", err)
 	}
 
-	// Save certificate (public, not encrypted)
-	certPath := filepath.Join(caDir, "root.crt")
-	if err := os.WriteFile(certPath, ca.CertPEM, 0644); err != nil {
-		return fmt.Errorf("writing CA certificate: %w", err)
+	stage, err := os.MkdirTemp(caDir, ".pki-")
+	if err != nil {
+		return fmt.Errorf("create CA staging directory: %w", err)
 	}
+	defer func() { _ = os.RemoveAll(stage) }()
 
-	// Encrypt and save private key
-	keyPath := filepath.Join(caDir, "root.key.age")
+	keyPath := filepath.Join(stage, "root.key.age")
 	if err := s.encryptAndSave(ca.KeyPEM, keyPath); err != nil {
 		return fmt.Errorf("encrypting CA private key: %w", err)
 	}
+	if err := os.Chmod(keyPath, 0600); err != nil {
+		return fmt.Errorf("set CA key permissions: %w", err)
+	}
+	// The certificate is public, so it is not encrypted.
+	if err := os.WriteFile(filepath.Join(stage, "root.crt"), ca.CertPEM, 0644); err != nil {
+		return fmt.Errorf("writing CA certificate: %w", err)
+	}
 
+	// ponytail: Each rename is atomic. Use a generation directory for a group commit.
+	// The certificate goes first, so a failed publish keeps the old key.
+	for _, name := range []string{"root.crt", "root.key.age"} {
+		if err := os.Rename(filepath.Join(stage, name), filepath.Join(caDir, name)); err != nil {
+			return fmt.Errorf("publish CA file %s: %w", name, err)
+		}
+	}
 	return nil
 }
 
