@@ -235,7 +235,7 @@ NixFleet uses [Semantic Versioning](https://semver.org/):
 - **PATCH**: Bug fixes, backward compatible
 
 ### Current Version
-- **v0.2.0** - Hyperscale hosts, network and Synology backends (2026-12-22)
+- **v0.2.1** - CLI host failure reporting
 
 ### Changelog
 - **v0.2.0**: `nixfleet network status`, `nixfleet synology`, `os-update release-upgrade`, `nix update`, `state adopt`, `--verify-deploy`, mutation lock, API job limits; modules for Kata, hyperscale storage, k0s backup and the control-plane guard. Breaking: the fleet hosts moved to nix-fleet-hosts (use `--flake`), and `scratchMirror` is now `scratchMirrors`
