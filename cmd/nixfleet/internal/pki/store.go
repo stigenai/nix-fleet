@@ -98,15 +98,16 @@ func (s *Store) LoadCA(ctx context.Context) (*CA, error) {
 	return LoadCA(certPEM, keyPEM)
 }
 
-// IntermediateCAExists checks if an intermediate CA has been initialized
+// IntermediateCAExists reports if an intermediate CA exists: ca/intermediate.crt
+// or ca/intermediate.key.age is present. It fails closed: a dangling link or a
+// stat error also counts.
 func (s *Store) IntermediateCAExists() bool {
-	intermediateCertPath := filepath.Join(s.baseDir, "ca", "intermediate.crt")
-	intermediateKeyPath := filepath.Join(s.baseDir, "ca", "intermediate.key.age")
-
-	_, certErr := os.Stat(intermediateCertPath)
-	_, keyErr := os.Stat(intermediateKeyPath)
-
-	return certErr == nil && keyErr == nil
+	for _, name := range []string{"intermediate.crt", "intermediate.key.age"} {
+		if _, err := os.Lstat(filepath.Join(s.baseDir, "ca", name)); !os.IsNotExist(err) {
+			return true
+		}
+	}
+	return false
 }
 
 // SaveIntermediateCA saves the intermediate CA certificate and encrypted private key
