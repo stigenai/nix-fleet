@@ -11,9 +11,11 @@ import (
 	"encoding/base64"
 	"encoding/json"
 	"encoding/pem"
+	"io"
 	"net"
 	"net/http"
 	"net/http/httptest"
+	"slices"
 	"strings"
 	"testing"
 	"time"
@@ -117,7 +119,7 @@ func TestSignCSRBindsTheRequestersKey(t *testing.T) {
 	if cert.IsCA {
 		t.Error("issued a CA certificate")
 	}
-	if err := w.ca.Verify(certPEM); err != nil {
+	if err := w.issuer.(*CA).Verify(certPEM); err != nil {
 		t.Errorf("certificate does not chain to the CA: %v", err)
 	}
 }
@@ -181,6 +183,75 @@ func TestSignCSRClampsValidity(t *testing.T) {
 	}
 	if lifetime := cert.NotAfter.Sub(cert.NotBefore); lifetime > w.config.MaxValidity {
 		t.Errorf("lifetime %s exceeds the %s cap", lifetime, w.config.MaxValidity)
+	}
+}
+
+// An intermediate CA caps the lifetime, not the root above it.
+func TestSignCSRIntermediateValidity(t *testing.T) {
+	const day = 24 * time.Hour
+	root, err := InitCA(&CAConfig{CommonName: "Long Root", Organization: "Test", Validity: 365 * day})
+	if err != nil {
+		t.Fatal(err)
+	}
+	csrPEM, _ := makeCSR(t, csrOpts{cn: "host.example.com", dns: []string{"host.example.com"}})
+	for _, tc := range []struct {
+		name                      string
+		ca, asked, max, def, want time.Duration
+	}{
+		{name: "default", ca: 10 * day, def: day, max: 5 * day, want: day},
+		{name: "configured maximum", ca: 10 * day, asked: 20 * day, def: day, max: 5 * day, want: 5 * day},
+		{name: "past the intermediate", ca: 10 * day, asked: 20 * day, def: day, max: 30 * day, want: 9 * day},
+		{name: "intermediate too short", ca: 12 * time.Hour, asked: 20 * day, def: day, max: 30 * day},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			ica, err := root.InitIntermediateCA(&IntermediateCAConfig{CommonName: "Int", Organization: "Int Org", Validity: tc.ca})
+			if err != nil {
+				t.Fatal(err)
+			}
+			w := testWebhook(t)
+			w.issuer = ica
+			w.config.MaxValidity, w.config.DefaultValidity = tc.max, tc.def
+
+			req := signRequest(t, csrPEM, DefaultSignerName)
+			if tc.asked > 0 {
+				body, err := io.ReadAll(req)
+				if err != nil {
+					t.Fatal(err)
+				}
+				req = strings.NewReader(strings.Replace(string(body), `"spec":{`, `"spec":{"duration":"`+tc.asked.String()+`",`, 1))
+			}
+			rec := httptest.NewRecorder()
+			w.ServeHTTP(rec, httptest.NewRequest(http.MethodPost, "/sign", req))
+			var resp CertManagerSignResponse
+			if err := json.Unmarshal(rec.Body.Bytes(), &resp); err != nil {
+				t.Fatal(err)
+			}
+			if tc.want == 0 {
+				if rec.Code != http.StatusInternalServerError || resp.Status.Certificate != "" {
+					t.Errorf("status = %d, response = %s", rec.Code, rec.Body)
+				}
+				return
+			}
+			chain, err := base64.StdEncoding.DecodeString(resp.Status.Certificate)
+			if err != nil {
+				t.Fatal(err)
+			}
+			block, _ := pem.Decode(chain)
+			if block == nil {
+				t.Fatalf("status = %d, response = %s", rec.Code, rec.Body)
+			}
+			leaf, err := x509.ParseCertificate(block.Bytes)
+			if err != nil {
+				t.Fatal(err)
+			}
+			// The signer takes its own time, so the 24 h margin can differ a little.
+			if got := leaf.NotAfter.Sub(leaf.NotBefore); got > tc.want || got < tc.want-time.Minute {
+				t.Errorf("lifetime = %v, want %v", got, tc.want)
+			}
+			if !slices.Equal(leaf.Subject.Organization, []string{"Int Org"}) {
+				t.Errorf("organization = %v", leaf.Subject.Organization)
+			}
+		})
 	}
 }
 
@@ -333,7 +404,7 @@ func TestStartServerRefusesAnUnconstrainedConfig(t *testing.T) {
 // A CA near its end is our fault, not the requester's: 500, not 403.
 func TestServeHTTPReportsAnExpiringCA(t *testing.T) {
 	w := testWebhook(t)
-	w.ca = shortCA(t, 12*time.Hour)
+	w.issuer = shortCA(t, 12*time.Hour)
 	csrPEM, _ := makeCSR(t, csrOpts{cn: "host.example.com", dns: []string{"host.example.com"}})
 
 	rec := httptest.NewRecorder()

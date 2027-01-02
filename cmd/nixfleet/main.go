@@ -5283,6 +5283,11 @@ func pkiCertManagerServeCmd() *cobra.Command {
 This allows cert-manager to request certificates from the NixFleet CA
 without exposing the CA private key to the Kubernetes cluster.
 
+If ca/intermediate.crt or ca/intermediate.key.age exists, the intermediate CA
+signs, and the root key can be offline. The response holds the leaf, then the
+intermediate. A broken intermediate CA stops the command. If neither file
+exists, the root CA signs and the response holds only the leaf.
+
 The webhook signs with the Fleet CA, so it will not start unless it is told
 which names it may sign for (--allow-dns / --allow-ip), and it will not listen
 off loopback without caller authentication (--token-file or --client-ca).
@@ -5306,9 +5311,9 @@ Examples:
 				return fmt.Errorf("CA not initialized. Run 'nixfleet pki init' first")
 			}
 
-			ca, err := store.LoadCA(ctx)
+			issuer, issuerName, _, err := store.LoadIssuer(ctx)
 			if err != nil {
-				return fmt.Errorf("loading CA: %w", err)
+				return err
 			}
 
 			token, err := readWebhookToken(tokenFile)
@@ -5337,7 +5342,7 @@ Examples:
 				}
 			}
 
-			webhook := pki.NewCertManagerWebhook(ca, config)
+			webhook := pki.NewCertManagerWebhook(issuer, config)
 
 			fmt.Printf("Starting cert-manager webhook server on %s\n", listenAddr)
 			if tlsCert != "" {
@@ -5349,7 +5354,7 @@ Examples:
 			if token != "" {
 				fmt.Println("Bearer token required")
 			}
-			fmt.Printf("Signing for %s\n", config.SignerName)
+			fmt.Printf("Signing for %s with the %s\n", config.SignerName, issuerName)
 			fmt.Println("Endpoints:")
 			fmt.Println("  POST /sign   - Sign CSR")
 			fmt.Println("  GET  /health - Health check")
