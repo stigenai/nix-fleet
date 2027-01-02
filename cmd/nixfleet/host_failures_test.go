@@ -509,8 +509,11 @@ esac
 		ok   string // the result of h1
 	}{
 		{"Plan", []string{"plan"}, nil, nil, "broken", `Host: broken .*\n  ERROR: nix build failed`, `Host: h1 .*\n  Status: NEW DEPLOYMENT`},
+		{"Plan/read", []string{"plan"}, nil, [][2]string{{state, failReply}}, "sick", `Host: sick .*\n  ERROR: .*reading state`, `Host: h1 .*\n  Status: NEW DEPLOYMENT`},
 		{"Status", []string{"status"}, nil, nil, "bad", `(?m)^bad .*connection failed$`, `(?m)^h1 +ubuntu +127\.0\.0\.1 +no `},
 		{"Status/all", []string{"status", "--all"}, nil, nil, "bad", `(?m)^bad .*connection failed$`, `(?m)^h1 +ubuntu +127\.0\.0\.1 +no +- `},
+		{"Status/read", []string{"status"}, nil, [][2]string{{state, failReply}}, "sick", `(?m)^sick +ubuntu .*\n  sick: .*reading state`, `(?m)^h1 +ubuntu +127\.0\.0\.1 +no `},
+		{"Status/all/read", []string{"status", "--all"}, nil, [][2]string{{state, failReply}}, "sick", `(?m)^sick +ubuntu .*\n  sick: .*reading state`, `(?m)^h1 +ubuntu +127\.0\.0\.1 +no +- `},
 		{"Drift", []string{"drift", "status"}, nil, nil, "bad", `(?m)^bad +error .*refused`, `(?m)^h1 +no `},
 		{"Drift/read", []string{"drift", "status"}, nil, [][2]string{{state, dropReply}}, "sick", `(?m)^sick +error .*reading state`, `(?m)^h1 +no `},
 		{"Drift/invalid", []string{"drift", "status"}, nil, [][2]string{{state, "nope"}}, "sick", `(?m)^sick +error .*parsing state`, `(?m)^h1 +no `},
@@ -539,8 +542,8 @@ esac
 	}
 
 	t.Run("Plan/summary", func(t *testing.T) {
-		out, _ := run(t, []string{"broken", "h1"}, nil, nil, "plan")
-		if !strings.Contains(out, "Summary: 1 with changes, 0 up-to-date\nRun 'nixfleet apply'") {
+		out, _ := run(t, []string{"sick", "h1"}, nil, [][2]string{{state, failReply}}, "plan")
+		if strings.Count(out, "Status: NEW DEPLOYMENT") != 1 || !strings.Contains(out, "Summary: 1 with changes, 0 up-to-date\nRun 'nixfleet apply'") {
 			t.Fatalf("summary:\n%s", out)
 		}
 	})
@@ -552,17 +555,13 @@ esac
 			sick  [][2]string
 		}{
 			{[]string{"plan"}, []string{"broken", "broken2"}, nil},
-			{[]string{"status"}, []string{"bad", "sick"}, nil},
+			{[]string{"status"}, []string{"bad", "sick"}, [][2]string{{state, failReply}}},
 			{[]string{"drift", "status"}, []string{"bad", "sick"}, [][2]string{{state, dropReply}}},
 			{[]string{"reboot", "status"}, []string{"bad", "sick"}, [][2]string{{probe, dropReply}}},
 			{[]string{"pull-mode", "status"}, []string{"bad", "sick"}, [][2]string{{pull, dropReply}}},
 			{[]string{"k0s", "status"}, []string{"bad", "sick"}, [][2]string{{k0s, dropReply}}},
 		} {
-			// status counts a refused connection only.
 			want := "2 host(s) failed"
-			if tt.args[0] == "status" {
-				want = "1 host(s) failed"
-			}
 			out, err := run(t, tt.hosts, nil, tt.sick, tt.args...)
 			if err == nil || !strings.Contains(err.Error(), want) {
 				t.Errorf("%q: want %q, got %v\n%s", tt.args, want, err, out)
