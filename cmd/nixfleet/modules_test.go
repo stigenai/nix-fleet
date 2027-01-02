@@ -141,7 +141,11 @@ func collectImports(t *testing.T) map[string]bool {
 // nixfleet.environment is not a declared option. A module that sets it fails
 // evaluation, and no check here evaluates a module that nothing imports.
 func TestNoModuleSetsEnvironment(t *testing.T) {
-	paths, err := filepath.Glob(filepath.Join(repoRoot, "modules", "*.nix"))
+	modulesDir := filepath.Join(repoRoot, "modules")
+	if _, err := os.Stat(modulesDir); os.IsNotExist(err) {
+		t.Skip("no modules/ at repo root; running outside a full checkout")
+	}
+	paths, err := filepath.Glob(filepath.Join(modulesDir, "*.nix"))
 	if err != nil || len(paths) == 0 {
 		t.Fatalf("no modules found: %v", err)
 	}
