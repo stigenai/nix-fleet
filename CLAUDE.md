@@ -171,6 +171,10 @@ The apt/updates, apt/upgrade and os-info replies, and each host entry of a
 drift-check job, have a `state_error` field when the server cannot save the host
 state. The operation itself succeeded.
 
+If a host state read fails, GET `/api/hosts`, `/api/hosts/{name}`, `/api/drift`,
+`/api/plan` and `/api/plan/{name}` include `state_error` in that host's entry.
+The two plan routes omit `status` for that host.
+
 There is no `/api/hosts/{name}/deploy` — applying to one host is
 `POST /api/hosts/{name}/apply`.
 
